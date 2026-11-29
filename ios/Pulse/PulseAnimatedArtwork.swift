@@ -23,7 +23,7 @@ actor PulseMotionCache {
         let task = Task<URL?, Never> {
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var request = URLRequest(url: remote); request.timeoutInterval = 25
+                var request = URLRequest(url: remote); request.timeoutInterval = 60
                 let (temporary, response) = try await URLSession.shared.download(for: request)
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 guard let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -87,14 +87,21 @@ struct PulseMotionBackground: View {
         ZStack {
             PulseAmbientBackground()
             if let player = motion.player, enabled {
-                PulseMotionSurface(player: player).ignoresSafeArea()
+                GeometryReader { geometry in
+                    PulseMotionSurface(player: player) { displayed in
+                        guard motion.player === player else { return }
+                        ready = displayed && enabled
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                }.ignoresSafeArea()
                 LinearGradient(colors: [.black.opacity(0.3), .black.opacity(0.45), .black.opacity(0.94)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
         .task(id: enabled ? track?.animatedArtwork : nil) {
+            ready = false
             await motion.load(enabled ? track?.animatedArtwork.flatMap(URL.init(string:)) : nil)
-            ready = motion.player != nil && enabled
             motion.setPlaying(enabled && !paused)
         }
         .onChange(of: paused) { _, value in motion.setPlaying(enabled && !value) }
@@ -103,21 +110,52 @@ struct PulseMotionBackground: View {
     }
 }
 
+private final class PulseMotionSurfaceObserver {
+    private var observation: NSKeyValueObservation?
+    var onReady: ((Bool) -> Void)?
+    func watch(_ layer: AVPlayerLayer) {
+        observation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            let ready = layer.isReadyForDisplay
+            DispatchQueue.main.async { self?.onReady?(ready) }
+        }
+    }
+    func stop() { observation?.invalidate(); observation = nil; onReady = nil }
+}
+
 #if os(iOS)
 private final class PulseMotionLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
 }
 private struct PulseMotionSurface: UIViewRepresentable {
     let player: AVQueuePlayer
-    func makeUIView(context: Context) -> UIView { let view = PulseMotionLayerView(); (view.layer as? AVPlayerLayer)?.videoGravity = .resizeAspectFill; return view }
-    func updateUIView(_ view: UIView, context: Context) { (view.layer as? AVPlayerLayer)?.player = player }
-    static func dismantleUIView(_ view: UIView, coordinator: ()) { (view.layer as? AVPlayerLayer)?.player = nil }
+    let onReady: (Bool) -> Void
+    func makeCoordinator() -> PulseMotionSurfaceObserver { PulseMotionSurfaceObserver() }
+    func makeUIView(context: Context) -> UIView {
+        let view = PulseMotionLayerView()
+        if let layer = view.layer as? AVPlayerLayer {
+            layer.videoGravity = .resizeAspectFill
+            context.coordinator.watch(layer)
+        }
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onReady = onReady
+        (view.layer as? AVPlayerLayer)?.player = player
+    }
+    static func dismantleUIView(_ view: UIView, coordinator: PulseMotionSurfaceObserver) { coordinator.stop(); (view.layer as? AVPlayerLayer)?.player = nil }
 }
 #else
 private struct PulseMotionSurface: NSViewRepresentable {
     let player: AVQueuePlayer
-    func makeNSView(context: Context) -> NSView { let view = NSView(); view.wantsLayer = true; let layer = AVPlayerLayer(); layer.videoGravity = .resizeAspectFill; view.layer = layer; return view }
-    func updateNSView(_ view: NSView, context: Context) { (view.layer as? AVPlayerLayer)?.player = player }
-    static func dismantleNSView(_ view: NSView, coordinator: ()) { (view.layer as? AVPlayerLayer)?.player = nil }
+    let onReady: (Bool) -> Void
+    func makeCoordinator() -> PulseMotionSurfaceObserver { PulseMotionSurfaceObserver() }
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(); view.wantsLayer = true
+        let layer = AVPlayerLayer(); layer.videoGravity = .resizeAspectFill; view.layer = layer
+        context.coordinator.watch(layer)
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { context.coordinator.onReady = onReady; (view.layer as? AVPlayerLayer)?.player = player }
+    static func dismantleNSView(_ view: NSView, coordinator: PulseMotionSurfaceObserver) { coordinator.stop(); (view.layer as? AVPlayerLayer)?.player = nil }
 }
 #endif

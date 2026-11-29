@@ -204,7 +204,7 @@ final class PulseStore: ObservableObject {
         generation = UUID(); mutation?.cancel(); mutation = nil
         player.command(["action": "stop"])
         token = ""; user = nil; social.configure(token: "", userID: ""); ownedTracks = []; ownedIDs = []; state = PulseLibraryState()
-        tracks = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: downloads.offlineTracks); lastSync = nil
+        tracks = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: [], offlineTracks: downloads.offlineTracks); lastSync = nil
         if deleteKeychain {
             let previous = keychainCleanup
             keychainCleanup = Task.detached(priority: .userInitiated) { await previous?.value; PulseKeychain.clear() }
@@ -238,7 +238,7 @@ final class PulseStore: ObservableObject {
                     user = identity.user
                 }
             }
-            let merged = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: ownedTracks + downloads.offlineTracks)
+            let merged = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: ownedTracks, offlineTracks: downloads.offlineTracks)
             if tracks != merged { tracks = merged }
             if autoDownloadLiked { downloadLikedTracks() }
             lastSync = Date()
@@ -253,7 +253,7 @@ final class PulseStore: ObservableObject {
             if let api = error as? PulseAPIError, api.status == 401 {
                 clearSession(); self.error = "Сессия закончилась. Войди снова."
             } else {
-                tracks = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: ownedTracks + downloads.offlineTracks)
+                tracks = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: ownedTracks, offlineTracks: downloads.offlineTracks)
                 if tracks.isEmpty { self.error = "Медиатека не обновлена: \(error.localizedDescription)" }
             }
         }

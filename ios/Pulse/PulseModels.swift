@@ -80,12 +80,18 @@ enum PulseLibrary {
         let noun = last == 1 && hundred != 11 ? "трек" : (2...4).contains(last) && !(12...14).contains(hundred) ? "трека" : "треков"
         return "\(count) \(noun)"
     }
-    static func merge(publicTracks: [PulseTrack], ownedTracks: [PulseTrack]) -> [PulseTrack] {
+    static func merge(publicTracks: [PulseTrack], ownedTracks: [PulseTrack], offlineTracks: [PulseTrack] = []) -> [PulseTrack] {
         var values = publicTracks
         var positions = Dictionary(uniqueKeysWithValues: values.enumerated().map { ($0.element.id, $0.offset) })
         for track in ownedTracks {
             if let position = positions[track.id] { values[position] = track }
             else { positions[track.id] = values.count; values.append(track) }
+        }
+        // Download indexes are snapshots, not current catalog metadata. Audio
+        // playback resolves local files by ID separately from this metadata.
+        for track in offlineTracks where positions[track.id] == nil {
+            positions[track.id] = values.count
+            values.append(track)
         }
         return values
     }

@@ -20,6 +20,19 @@ final class PulseTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["one", "two"])
         XCTAssertEqual(merged[0].audio, owned.audio)
     }
+    func testOfflineSnapshotCannotEraseNewMotionArtworkOrFreshAudioURL() throws {
+        let offline = try track("one", audio: "https://api.invalid/expired")
+        var fresh = try track("one", audio: "https://api.invalid/fresh")
+        fresh.animatedArtwork = "https://api.invalid/cover.mp4?v=new"
+        let offlineOnly = try track("offline-only", audio: "https://api.invalid/local-index")
+        let merged = PulseLibrary.merge(publicTracks: [fresh], ownedTracks: [], offlineTracks: [offline, offlineOnly, offlineOnly])
+        XCTAssertEqual(merged.map(\.id), ["one", "offline-only"])
+        XCTAssertEqual(merged[0].animatedArtwork, fresh.animatedArtwork)
+        XCTAssertEqual(merged[0].audio, fresh.audio)
+        var owned = fresh
+        owned.animatedArtwork = "https://api.invalid/private-cover.mp4?v=new"
+        XCTAssertEqual(PulseLibrary.merge(publicTracks: [fresh], ownedTracks: [owned], offlineTracks: [offline])[0], owned)
+    }
     func testHistoryAndPlaylistsPreserveOrderAndSkipDeletedTracks() throws {
         let tracks = try [track("a", audio: "a"), track("b", audio: "b")]
         XCTAssertEqual(PulseLibrary.ordered(["b", "gone", "b", "a"], in: tracks).map(\.id), ["b", "a"])
