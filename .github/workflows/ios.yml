@@ -31,7 +31,7 @@ jobs:
       - name: Build iPhone device
         if: ${{ !contains(github.event.head_commit.message || '', '[release-only]') }}
         working-directory: ios
-        run: xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device-check CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build-device-check CODE_SIGNING_ALLOWED=NO build
       - uses: actions/cache@v4
         with:
           path: ~/.cache/pulse-ai
@@ -55,7 +55,7 @@ jobs:
       - name: Build unsigned iPhone app
         working-directory: ios
         run: |
-          xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO build
           test -d build-device/Build/Products/Release-iphoneos/Pulse.app/Watch/PulseWatch.app
           mkdir -p package/Payload
           cp -R build-device/Build/Products/Release-iphoneos/Pulse.app package/Payload/
