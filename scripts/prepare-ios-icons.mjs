@@ -23,5 +23,19 @@ copyFileSync('docs/icons/pulse-512.png','ios/Pulse/now-playing-fallback.png');
 
 const watch='ios/PulseWatch/Assets.xcassets/AppIcon.appiconset';
 mkdirSync(watch,{recursive:true});
-copyFileSync(source,watch+'/AppIcon.png');
-writeFileSync(watch+'/Contents.json',JSON.stringify({images:[{filename:'AppIcon.png',idiom:'universal',platform:'watchos',size:'1024x1024'}],info:{author:'xcode',version:1}},null,2));
+const watchImages=[];
+for(const [role,subtype,size,scale] of [
+ ['notificationCenter','38mm',24,2],['notificationCenter','42mm',27.5,2],
+ ['companionSettings',null,29,2],['companionSettings',null,29,3],
+ ['appLauncher','38mm',40,2],['appLauncher','40mm',44,2],['appLauncher','41mm',46,2],
+ ['appLauncher','44mm',50,2],['appLauncher','45mm',51,2],['appLauncher','49mm',54,2],
+ ['quickLook','38mm',86,2],['quickLook','42mm',98,2],['quickLook','44mm',108,2],
+ ['quickLook','45mm',117,2],['quickLook','49mm',129,2]
+]) {
+ const filename=`${role}-${subtype||'settings'}-${scale}x.png`;
+ execFileSync('sips',['-z',String(size*scale),String(size*scale),source,'--out',watch+'/'+filename]);
+ watchImages.push({filename,idiom:'watch',size:`${size}x${size}`,scale:`${scale}x`,role,...(subtype?{subtype}:{})});
+}
+copyFileSync(source,watch+'/marketing.png');
+watchImages.push({filename:'marketing.png',idiom:'watch-marketing',size:'1024x1024',scale:'1x'});
+writeFileSync(watch+'/Contents.json',JSON.stringify({images:watchImages,info:{author:'xcode',version:1}},null,2));
