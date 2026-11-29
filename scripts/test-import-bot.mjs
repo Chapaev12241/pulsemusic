@@ -43,6 +43,30 @@ await tg(msg(40,'хочу корейское'));assert.match(sent.at(-1).text,/�
 await tg(msg(50,'/track Many'));keyboard=sent.at(-1).reply_markup.inline_keyboard;const more=keyboard.find(row=>row[0].text==='Ещё исполнители')[0];await tg(callback(51,more.callback_data));keyboard=sent.at(-1).reply_markup.inline_keyboard;assert.equal(keyboard[0][0].text,'Artist 8');await tg(callback(52,keyboard[0][0].callback_data));assert.equal(db.prepare('SELECT source FROM pulse_import_jobs WHERE update_id=50').get().source,'https://www.deezer.com/track/108');
 await tg(msg(54,'Jazzman'));assert.match(sent.at(-1).text,/от какого исполнителя/);
 await tg(msg(55,'/track Japanese Denim'));assert.match(sent.at(-1).text,/от какого исполнителя/);
-console.log('PASS import bot: OIDC, pairing, queue, single-track performer buttons, full thematic playlists, callbacks, stale choices, owner binding and cancellation');
+// Backfill initializes only under verified OIDC, prioritizes audio, and scans beyond the public API's 2000 cap.
+const oldQueueCount=db.prepare('SELECT COUNT(*) n FROM pulse_artwork_backfill').get().n;assert.equal(oldQueueCount,0);
+const priority=(await(await call('/api/import-worker/claim',{token:oidc,body:{}})).json());assert(priority.job);assert(!priority.artworkJob);assert.equal(db.prepare('SELECT COUNT(*) n FROM pulse_artwork_backfill').get().n,0);
+db.prepare("UPDATE pulse_import_jobs SET status='cancelled' WHERE status IN ('queued','running')").run();
+function seedBackfill(id,owner='user',visibility=1,deleted=null){db.prepare('INSERT INTO pulse_catalog(id,owner_id,storage_key,title,artist,size,published_at,is_public,deleted_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id,owner,'music/'+owner+'/'+id,'Song','Artist',100,new Date().toISOString(),visibility,deleted)}
+for(const [n,owner,visibility,deleted] of [[1,'user',1,null],[2,'admin',0,null],[3,'user',0,null],[4,'user',1,'deleted'],[5,'user',1,null],[6,'admin',1,null]])seedBackfill(String(n).repeat(64),owner,visibility,deleted);
+const extraIDs=Array.from({length:2001},(_,i)=>'f'+i.toString(16).padStart(63,'0'));for(const id of extraIDs)seedBackfill(id);
+assert.equal((await call('/api/import-worker/claim',{token:'fake',body:{}})).status,403);assert.equal(db.prepare('SELECT COUNT(*) n FROM pulse_artwork_backfill').get().n,0);
+const claimBackfill=async()=>(await(await call('/api/import-worker/claim',{token:oidc,body:{}})).json()).artworkJob;
+let bf=await claimBackfill();assert.equal(bf.id,'1'.repeat(64));assert.equal(db.prepare('SELECT COUNT(*) n FROM pulse_artwork_backfill').get().n,2005);assert(!db.prepare('SELECT 1 FROM pulse_artwork_backfill WHERE track_id=?').get('3'.repeat(64)));assert(!db.prepare('SELECT 1 FROM pulse_artwork_backfill WHERE track_id=?').get('4'.repeat(64)));
+db.prepare("UPDATE pulse_artwork_backfill SET status='unavailable' WHERE track_id LIKE 'f%'").run();
+let parallel=await claimBackfill();assert.equal(parallel.id,'2'.repeat(64));assert.notEqual(parallel.id,bf.id);
+const backfillPath=id=>'/api/import-worker/artwork-backfill/'+id;
+assert.equal((await call(backfillPath(parallel.id)+'/complete',{token:parallel.lease,body:{status:'unavailable'}})).status,200);
+const staleLease=bf.lease;db.prepare('UPDATE pulse_artwork_backfill SET lease_until=0 WHERE track_id=?').run(bf.id);bf=await claimBackfill();assert.equal(bf.id,'1'.repeat(64));assert.notEqual(bf.lease,staleLease);
+assert.equal((await call(backfillPath(bf.id)+'/upload',{token:staleLease,body:animation,headers:{'content-type':'video/mp4'}})).status,409);
+assert.equal((await call(backfillPath(bf.id)+'/upload',{token:bf.lease,body:animation,headers:{'content-type':'video/mp4'}})).status,200);
+assert.equal((await(await call(backfillPath(bf.id)+'/complete',{token:bf.lease,body:{status:'done'}})).json()).status,'done');
+assert.equal((await call(backfillPath(bf.id)+'/complete',{token:bf.lease,body:{status:'done'}})).status,409);
+bf=await claimBackfill();assert.equal(bf.id,'5'.repeat(64));assert.equal((await(await call(backfillPath(bf.id)+'/complete',{token:bf.lease,body:{status:'error'}})).json()).status,'queued');
+parallel=await claimBackfill();assert.equal(parallel.id,'6'.repeat(64));await call(backfillPath(parallel.id)+'/complete',{token:parallel.lease,body:{status:'unavailable'}});assert.equal(await claimBackfill(),null);
+for(const expected of ['queued','error']){db.prepare('UPDATE pulse_artwork_backfill SET next_at=0 WHERE track_id=?').run('5'.repeat(64));bf=await claimBackfill();assert.equal(bf.id,'5'.repeat(64));assert.equal((await(await call(backfillPath(bf.id)+'/complete',{token:bf.lease,body:{status:'error'}})).json()).status,expected)}assert.equal(await claimBackfill(),null);
+seedBackfill('7'.repeat(64));bf=await claimBackfill();assert.equal(bf.id,'7'.repeat(64));db.prepare('UPDATE pulse_catalog SET is_public=0 WHERE id=?').run(bf.id);assert.equal((await call(backfillPath(bf.id)+'/upload',{token:bf.lease,body:animation,headers:{'content-type':'video/mp4'}})).status,403);assert.equal((await(await call(backfillPath(bf.id)+'/complete',{token:bf.lease,body:{status:'error'}})).json()).status,'unavailable');
+assert.equal((await call('/api/import-worker/artwork-backfill/status',{token:'fake',body:{}})).status,403);const counters=await(await call('/api/import-worker/artwork-backfill/status',{token:oidc,body:{}})).json();assert.equal(counters.done,1);assert.equal(counters.error,1);assert.equal(counters.running,0);assert.equal(counters.total,2006);assert.equal((await(await call('/api/import-admin',{token:'admin-token'})).json()).artworkBackfill.total,2006);
+console.log('PASS import bot: OIDC, pairing, queue, single-track performer buttons, full thematic playlists, callbacks, stale choices, owner binding, cancellation; full-catalog video backfill, OIDC, leases, interruption recovery and bounded retry');
 
 }finally{globalThis.fetch=realFetch;db.close()}

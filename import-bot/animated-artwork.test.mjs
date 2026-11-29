@@ -29,3 +29,12 @@ test('resumed imports backfill animation without downloading the audio again',as
  await processJob({id:'job',lease:'lease',source:'source',done:[track.sourceKey],doneTracks:[{sourceId:track.sourceKey,trackId:'a'.repeat(64)}]},{scan:async()=>({tracks:[track]}),download:async()=>{downloads++;throw Error('must not redownload')},artwork:async()=>({bytes:Buffer.from('0000ftyp'),source:'https://www.youtube.com/watch?v=abcdefghijk'}),request:async(path,token,body)=>{requests.push({path,body});return {present:false,writable:true}}});
  assert.equal(downloads,0);assert(requests.some(r=>r.path.endsWith('/artwork')));assert.equal(requests.at(-1).body.status,'done');
 });
+test('catalog backfill never downloads audio and checkpoints each clip result',async()=>{
+ const {processArtworkBackfill}=await import('./runner.mjs');const requests=[];
+ const result=await processArtworkBackfill({id:'a'.repeat(64),title:'Song',artist:'Artist',lease:'lease'},{artwork:async track=>({bytes:Buffer.from('0000ftyp'),source:'video'}),request:async(path,token,body)=>{requests.push({path,body});return {ok:true,status:'done'}}});
+ assert.equal(result.status,'done');assert.equal(requests.length,2);assert(requests[0].path.endsWith('/upload'));assert(requests[1].path.endsWith('/complete'));assert.equal(requests[1].body.status,'done');assert(requests.every(r=>r.path.includes('/artwork-backfill/')));
+});
+test('missing clip is terminal unavailable; transient failure is checkpointed for bounded retry',async()=>{
+ const {processArtworkBackfill}=await import('./runner.mjs');
+ for(const [artwork,status] of [[async()=>null,'unavailable'],[async()=>{throw Error('temporary')},'error']]){let body;await processArtworkBackfill({id:'a'.repeat(64),title:'Song',artist:'Artist',lease:'lease'},{artwork,request:async(path,token,value)=>{assert(path.endsWith('/complete'));body=value;return {ok:true}}});assert.equal(body.status,status)}
+});
