@@ -135,6 +135,7 @@ struct PulseExpandedPlayer: View {
     @State private var swipe = PulseSwipeMotion()
     @State private var seekFrame = CGRect.null
     @State private var selectedArtist: PulseArtistSelection?
+    @State private var animatedReady = false
     init(store: PulseStore) { self.store = store; playback = store.playback.transport }
     var body: some View {
         GeometryReader { geometry in
@@ -154,6 +155,7 @@ struct PulseExpandedPlayer: View {
                         VStack(spacing: 30) {
                             PulseArtworkView(track: track, size: min(max(geometry.size.width - 64, 120), 360), radius: 30)
                                 .shadow(color: .black.opacity(0.25), radius: 22, y: 14)
+                                .opacity(animatedReady ? 0 : 1)
                             VStack(alignment: .leading, spacing: 9) {
                                 Text(track?.title ?? "Выбери трек").font(PulseTheme.display(28)).lineLimit(2).minimumScaleFactor(0.8)
                                 if let track, !PulseSearch.key(track.artist).isEmpty {
@@ -220,7 +222,7 @@ struct PulseExpandedPlayer: View {
         .coordinateSpace(name: "PulseFullPlayer")
         .onPreferenceChange(PulseSeekFrameKey.self) { seekFrame = $0 }
         .animation(reducedMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: playback.paused)
-        .background(PulseAmbientBackground())
+        .background(PulseMotionBackground(track: store.currentTrack, paused: playback.paused, ready: $animatedReady))
         .sheet(item: $selectedArtist) { artist in
             PulseArtistPage(store: store, artist: artist.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }

@@ -61,6 +61,9 @@ jobs:
           cp -R build-device/Build/Products/Release-iphoneos/Pulse.app package/Payload/
           cd package
           zip -qry ../Pulse-unsigned.ipa Payload
+          # AltStore distribution excludes watchOS; preserve the companion IPA separately.
+          rm -rf Payload/Pulse.app/Watch
+          zip -qry ../Pulse-AltStore.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: Pulse-Mac
@@ -71,5 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Pulse-iPhone-unsigned
-          path: ios/Pulse-unsigned.ipa
+          path: |
+            ios/Pulse-unsigned.ipa
+            ios/Pulse-AltStore.ipa
           retention-days: 14

@@ -12,6 +12,7 @@ final class NativePlayer {
     struct Track {
         let id: String, title: String, artist: String, album: String
         let artwork: URL?
+        let animatedArtwork: String?
         let url: URL
         init?(_ value: [String: Any]) {
             guard let id = value["id"] as? String, let audio = value["audio"] as? String,
@@ -22,6 +23,7 @@ final class NativePlayer {
             album = value["album"] as? String ?? ""
             let imageURL = URL(string: value["artwork"] as? String ?? "")
             artwork = imageURL?.scheme == "https" ? imageURL : nil
+            animatedArtwork = value["animatedArtwork"] as? String
         }
     }
     var onSystemCommand: ((String, Double?) -> Bool)?
@@ -68,6 +70,9 @@ final class NativePlayer {
     private var lastNowPlayingUpdate = 0.0
     private var lastNowPlayingSignature = ""
     private var artworkImage: MPMediaItemArtwork?
+    #if os(iOS)
+    private var animatedSystemArtwork: Any?
+    #endif
 
     init() {
         let commands = MPRemoteCommandCenter.shared()
@@ -356,9 +361,12 @@ final class NativePlayer {
         historyTask?.resume()
     }
     private func loadArtwork(_ track: Track?) {
-        let key = track.map { $0.id + "|" + ($0.artwork?.absoluteString ?? "") }
+        let key = track.map { $0.id + "|" + ($0.artwork?.absoluteString ?? "") + "|" + ($0.animatedArtwork ?? "") }
         guard artworkKey != key else { return }
         artworkTask?.cancel(); artworkKey = key; artworkImage = nil; artworkRevision += 1
+        #if os(iOS)
+        animatedSystemArtwork = nil
+        #endif
         guard let track else { return }
         if let url = Bundle.main.url(forResource: "now-playing-fallback", withExtension: "png"),
            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -368,8 +376,22 @@ final class NativePlayer {
         let value = PulseTrack(id: track.id, title: track.title, artist: track.artist, album: track.album, genres: nil, artwork: track.artwork?.absoluteString, audio: track.url.absoluteString)
         artworkTask = Task { @MainActor [weak self] in
             let image = await PulseArtworkCache.shared.image(for: value)
-            guard let self, !Task.isCancelled, self.artworkKey == key, let image else { return }
-            self.artworkImage = Self.systemArtwork(image); self.artworkRevision += 1; self.emit()
+            guard let self, !Task.isCancelled, self.artworkKey == key else { return }
+            if let image { self.artworkImage = Self.systemArtwork(image); self.artworkRevision += 1; self.emit() }
+            #if os(iOS)
+            if #available(iOS 26.0, *), let remote = track.animatedArtwork.flatMap(URL.init(string:)),
+               let file = await PulseMotionCache.shared.file(remote), !Task.isCancelled, self.artworkKey == key {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 720, height: 960)
+                if let frame = try? await generator.image(at: .zero).image, !Task.isCancelled, self.artworkKey == key {
+                    let preview = UIImage(cgImage: frame)
+                    self.animatedSystemArtwork = MPMediaItemAnimatedArtwork(artworkID: remote.absoluteString,
+                        previewImageRequestHandler: { _ in preview }, videoAssetFileURLRequestHandler: { _ in file })
+                    self.artworkRevision += 1; self.emit()
+                }
+            }
+            #endif
         }
     }
     private static func systemArtwork(_ cg: CGImage) -> MPMediaItemArtwork {
@@ -391,6 +413,12 @@ final class NativePlayer {
             loadArtwork(track)
             var info: [String: Any] = [MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: track.artist, MPMediaItemPropertyAlbumTitle: track.album, MPMediaItemPropertyPlaybackDuration: duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: seconds.isFinite ? seconds : 0, MPNowPlayingInfoPropertyPlaybackRate: player.rate]
             if let artworkImage = artworkImage { info[MPMediaItemPropertyArtwork] = artworkImage }
+            #if os(iOS)
+            if #available(iOS 26.0, *), let animated = animatedSystemArtwork as? MPMediaItemAnimatedArtwork,
+               MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
+            }
+            #endif
             info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
             info[MPNowPlayingInfoPropertyIsLiveStream] = false
             info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0

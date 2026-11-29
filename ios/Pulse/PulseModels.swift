@@ -8,9 +8,10 @@ struct PulseTrack: Codable, Identifiable, Hashable, Sendable {
     let genres: [String]?
     let artwork: String?
     let audio: String
+    var animatedArtwork: String? = nil
     var artworkURL: URL? { artwork.flatMap(URL.init(string:)) }
     var nativeValue: [String: Any] {
-        ["id": id, "title": title, "artist": artist, "album": album ?? "", "artwork": artwork ?? "", "audio": audio]
+        ["id": id, "title": title, "artist": artist, "album": album ?? "", "artwork": artwork ?? "", "audio": audio, "animatedArtwork": animatedArtwork ?? ""]
     }
 }
 struct PulseUser: Codable { let id: String; let email: String; let name: String }
