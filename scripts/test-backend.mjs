@@ -12,6 +12,7 @@ sqlite.exec(readFileSync('drizzle/0002_artwork.sql','utf8'));
 sqlite.exec(readFileSync('drizzle/0003_admin.sql','utf8').replaceAll('--> statement-breakpoint',''));
 sqlite.exec(readFileSync('drizzle/0004_telegram.sql','utf8').replaceAll('--> statement-breakpoint',''));
 sqlite.exec(readFileSync('drizzle/0009_playlist_covers.sql','utf8'));
+sqlite.exec(readFileSync('drizzle/0010_animated_artwork.sql','utf8'));
 const DB={async batch(statements){const results=[];for(const statement of statements)results.push(await statement.run());return results},
   prepare(sql){
     return {async all(){return {results:sqlite.prepare(sql).all()}},bind(...args){
@@ -36,6 +37,8 @@ assert.equal((await call('/api/music/'+id,{token:one.token,method:'POST',body:by
 const duplicate=await(await call('/api/music/'+id,{token:one.token,method:'POST',body:bytes,headers:{'x-file-name':encodeURIComponent('Тест - Волна.wav')}})).json();assert.equal(duplicate.duplicate,true);
 const library=await(await call('/api/music',{token:secondSession.token})).json();assert.equal(library.tracks[0].title,'Волна');assert.equal((await(await call('/api/music',{token:two.token})).json()).tracks.length,0);
 const signed=new URL(library.tracks[0].audio);const range=await call(signed.pathname+signed.search,{headers:{range:'bytes=100-199'}});assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,100);assert.equal(range.headers.get('content-range'),'bytes 100-199/16044');
+
+
 signed.searchParams.set('u',two.user.id);assert.equal((await call(signed.pathname+signed.search)).status,403);
 await Promise.all([{type:'playlist',id:'p1',name:'Мой плейлист'},{type:'like',id,value:true},{type:'history',id}].map(op=>call('/api/state',{token:one.token,method:'POST',body:{op}})));
 await call('/api/state',{token:secondSession.token,method:'POST',body:{op:{type:'add',id,playlist:'p1'}}});const state=await(await call('/api/state',{token:secondSession.token})).json();assert.equal(state.playlists[0].tracks[0],id);assert.equal(state.liked[0],id);assert.equal(state.history[0].id,id);assert.equal((await(await call('/api/state',{token:two.token})).json()).playlists.length,0);
@@ -55,6 +58,15 @@ assert.equal((await call('/api/state',{token:one.token,method:'POST',body:{op:{t
 // Simulate an upload made before the shared catalog existed.
 sqlite.prepare('DELETE FROM pulse_catalog WHERE id=?').run(id);
 const catalogResponse=await(await call('/api/catalog')).json();assert(catalogResponse.tracks.some(t=>t.id===id));assert.equal(catalogResponse.tracks.find(t=>t.id===id).title,'Волна 2');assert.equal(catalogResponse.indexing,false);assert.equal((await(await call('/api/catalog',{token:two.token})).json()).tracks.find(t=>t.id===id).artist,'Артист');
+const animationKey='animated-artwork/'+id+'/'+'b'.repeat(64)+'.mp4',animationBytes=new TextEncoder().encode('0000ftyp'+('v'.repeat(100))).buffer;
+await BUCKET.put(animationKey,animationBytes,{httpMetadata:{contentType:'video/mp4'}});sqlite.prepare('UPDATE pulse_catalog SET animated_artwork_key=? WHERE id=?').run(animationKey,id);
+const animationPublic=(await(await call('/api/catalog')).json()).tracks.find(t=>t.id===id);assert.match(animationPublic.animatedArtwork,/\/api\/animated-artwork\//);
+assert.equal((await call('/api/animated-artwork/'+id,{method:'HEAD'})).headers.get('content-type'),'video/mp4');
+const videoRange=await call('/api/animated-artwork/'+id,{headers:{range:'bytes=10-19'}});assert.equal(videoRange.status,206);assert.equal((await videoRange.arrayBuffer()).byteLength,10);assert.equal(videoRange.headers.get('content-range'),'bytes 10-19/108');
+assert.equal((await call('/api/animated-artwork/'+id,{headers:{range:'bytes=900-999'}})).status,416);
+sqlite.prepare('UPDATE pulse_catalog SET is_public=0 WHERE id=?').run(id);assert.equal((await call('/api/animated-artwork/'+id)).status,403);
+const privateAnimation=(await(await call('/api/music',{token:secondSession.token})).json()).tracks.find(t=>t.id===id).animatedArtwork;assert(privateAnimation);const privateVideoURL=new URL(privateAnimation);assert.equal((await call(privateVideoURL.pathname+privateVideoURL.search)).status,200);
+sqlite.prepare('UPDATE pulse_catalog SET is_public=1 WHERE id=?').run(id);
 await call('/api/catalog/'+id+'/visibility',{token:one.token,method:'POST',body:{public:false}});objects.delete('system/catalog-backfill-v1');assert(!(await(await call('/api/catalog')).json()).tracks.some(t=>t.id===id));await call('/api/catalog/'+id+'/visibility',{token:one.token,method:'POST',body:{public:true}});assert.equal((await call('/api/public-stream/'+id,{headers:{range:'bytes=0-99'}})).status,206);
 assert.equal((await call('/api/community/messages',{token:one.token,method:'POST',body:{to:two.user.id,body:'test'}})).status,403);
 await call('/api/community/request',{token:one.token,method:'POST',body:{id:two.user.id}});const incoming=await(await call('/api/community/me',{token:two.token})).json();assert.equal(incoming.incoming[0].id,one.user.id);await call('/api/community/respond',{token:two.token,method:'POST',body:{id:one.user.id,accept:true}});
