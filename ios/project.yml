@@ -4,11 +4,12 @@ options:
   deploymentTarget:
     iOS: '17.0'
     macOS: '14.0'
+    watchOS: '10.0'
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '2.4.2'
-    CURRENT_PROJECT_VERSION: '21'
+    MARKETING_VERSION: '2.4.3'
+    CURRENT_PROJECT_VERSION: '22'
 packages:
   LlamaSwift:
     url: https://github.com/mattt/llama.swift
@@ -21,6 +22,8 @@ targets:
       - path: Pulse
         excludes: [native-bridge.js, MacAssets.xcassets]
     dependencies:
+      - target: PulseWatch
+        embed: true
       - package: LlamaSwift
         product: LlamaSwift
     info:
@@ -39,6 +42,25 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.chapaev12241.pulsemusic
         TARGETED_DEVICE_FAMILY: '1,2'
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  PulseWatch:
+    type: application
+    platform: watchOS
+    sources: [PulseWatch]
+    info:
+      path: Generated/watchOS-Info.plist
+      properties:
+        CFBundleDisplayName: Pulse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.chapaev12241.pulsemusic
+        WKRunsIndependentlyOfCompanionApp: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chapaev12241.pulsemusic.watchkitapp
+        TARGETED_DEVICE_FAMILY: '4'
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SKIP_INSTALL: YES
   PulseMac:
     type: application
     platform: macOS
@@ -100,3 +122,7 @@ schemes:
         PulseMacTests: [test]
     test:
       targets: [PulseMacTests]
+  PulseWatch:
+    build:
+      targets:
+        PulseWatch: all

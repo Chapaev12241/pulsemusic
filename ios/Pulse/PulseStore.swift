@@ -38,6 +38,9 @@ final class PulseStore: ObservableObject {
         downloads.preload(player.queueIDs.compactMap { byID[$0] }, after: id)
     }
     let devices = PulseDevices()
+    #if os(iOS)
+    private lazy var watchBridge = PulseWatchBridge(store: self)
+    #endif
     private var remoteClock: Task<Void, Never>?
     private var remoteActive = false
     private var applyingDevice = false
@@ -141,6 +144,9 @@ final class PulseStore: ObservableObject {
         if paused != nextPaused { paused = nextPaused }
     }
     func start() async {
+        #if os(iOS)
+        watchBridge.start()
+        #endif
         if !started { started = true; await restore() }
         while !Task.isCancelled {
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }

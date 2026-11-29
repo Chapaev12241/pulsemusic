@@ -20,3 +20,8 @@ for(const name of ['Soledago.ttf','Docker One.ttf'])copyFileSync(name,'ios/Pulse
 copyFileSync('docs/artwork-index.json','ios/Pulse/artwork-index.json');
 
 copyFileSync('docs/icons/pulse-512.png','ios/Pulse/now-playing-fallback.png');
+
+const watch='ios/PulseWatch/Assets.xcassets/AppIcon.appiconset';
+mkdirSync(watch,{recursive:true});
+copyFileSync(source,watch+'/AppIcon.png');
+writeFileSync(watch+'/Contents.json',JSON.stringify({images:[{filename:'AppIcon.png',idiom:'universal',platform:'watchos',size:'1024x1024'}],info:{author:'xcode',version:1}},null,2));
