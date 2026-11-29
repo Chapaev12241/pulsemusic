@@ -1,6 +1,7 @@
-import {readFileSync,readdirSync,realpathSync,lstatSync,rmSync} from 'node:fs';
+import {readFileSync,readdirSync,realpathSync,lstatSync,rmSync,writeFileSync} from 'node:fs';
 import {join,dirname,sep} from 'node:path';
 import {privateDirectory} from './core.mjs';
+import {publicRead} from './tunemir.mjs';
 import {recordingCandidates} from './downloader.mjs';
 
 export const MAX_ANIMATED_BYTES=8*1024*1024;
@@ -12,7 +13,7 @@ export function videoCandidates(entries,track){
 }
 export function clipStart(duration){return Math.max(0,Math.min(45,Math.floor(Number(duration)*0.25),Number(duration)-9))}
 function environment(downloader){return {PATH:dirname(process.execPath)+':/usr/local/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',http_proxy:downloader.proxy,https_proxy:downloader.proxy,HTTP_PROXY:downloader.proxy,HTTPS_PROXY:downloader.proxy}}
-export async function prepareAnimatedArtwork(track,{downloader,signal}={}){
+async function prepareMusicVideoArtwork(track,{downloader,signal}={}){
  const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
  try{
   const options={signal,timeout:90000,env:environment(downloader)};
@@ -30,6 +31,31 @@ export async function prepareAnimatedArtwork(track,{downloader,signal}={}){
   const probe=await downloader.execute(downloader.tools.ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration:stream=codec_name,codec_type,width,height','-of','json',output],{...options,timeout:10000});
   const meta=JSON.parse(probe.stdout),video=meta.streams?.find(s=>s.codec_type==='video'),duration=Number(meta.format?.duration),bytes=readFileSync(output);
   if(!video||video.codec_name!=='h264'||video.width!==720||video.height!==960||meta.streams.some(s=>s.codec_type==='audio')||duration<6||duration>9||!bytes.length||bytes.length>MAX_ANIMATED_BYTES)throw Error('Invalid animated artwork');
-  return {bytes,source:url};
+  return {bytes,source:url,kind:'music-video'};
  }finally{rmSync(folder,{recursive:true,force:true})}
+}
+
+export const DEFAULT_ARTWORK_URL='https://pulse-vibe-music.desyatnichenkoiosyf2.chatgpt.site/icons/pulse-512.png';
+function imageExtension(bytes){if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'jpg';if(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'png';if(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP')return 'webp';throw Error('Cover is not a JPEG, PNG or WebP image')}
+function placeholderPixels(){const width=720,height=960,header=Buffer.from(`P6\n${width} ${height}\n255\n`),pixels=Buffer.alloc(width*height*3);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const at=(y*width+x)*3,distance=Math.hypot(x-width*.5,(y-height*.5)*.85),ring=Math.abs(distance-190)<9,center=distance<16;pixels[at]=ring||center?165:Math.round(19+20*y/height);pixels[at+1]=ring||center?146:Math.round(22+12*y/height);pixels[at+2]=ring||center?237:Math.round(37+27*y/height)}return Buffer.concat([header,pixels])}
+export async function prepareCoverAnimation(track,{downloader,signal,read=publicRead}={}){
+ const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
+ try{
+  const options={signal,timeout:20000,env:environment(downloader)};let input,source,kind;
+  for(const url of [...new Set([track.artwork,DEFAULT_ARTWORK_URL].filter(Boolean))]){
+   if(signal?.aborted)throw Error('Задание отменено');
+   try{const result=await read(url,{max:5*1024*1024,signal}),bytes=result.bytes;if(!bytes.length||bytes.length>5*1024*1024)throw Error('Image size invalid');const extension=imageExtension(bytes);input=join(folder,'static.'+extension);writeFileSync(input,bytes,{mode:0o600});const inspected=await downloader.execute(downloader.tools.ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_entries','stream=codec_type,codec_name,width,height','-of','json',input],options);const meta=JSON.parse(inspected.stdout),image=meta.streams?.find(item=>item.codec_type==='video');if(!image||!['mjpeg','png','webp'].includes(image.codec_name)||image.width<64||image.height<64||image.width>8192||image.height>8192||image.width*image.height>20000000)throw Error('Image dimensions invalid');source=url;kind=url===track.artwork&&url!==DEFAULT_ARTWORK_URL?'cover-animation':'placeholder-animation';break}catch(error){input=undefined;if(signal?.aborted)throw error}
+  }
+  if(!input){input=join(folder,'placeholder.ppm');writeFileSync(input,placeholderPixels(),{mode:0o600});source='pulse:generated-cover';kind='placeholder-animation'}
+  const output=join(folder,'cover.mp4');
+  const filter="scale=1440:1920:force_original_aspect_ratio=increase,crop=1440:1920,setsar=1,zoompan=z='1.03-0.03*cos(2*PI*on/191)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=192:s=720x960:fps=24";
+  await downloader.execute(downloader.tools.ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-i',input,'-t','8','-frames:v','192','-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-vf',filter,'-c:v','libx264','-preset','fast','-profile:v','main','-pix_fmt','yuv420p','-crf','23','-maxrate','1800k','-bufsize','3600k','-movflags','+faststart','-fs',String(MAX_ANIMATED_BYTES),'-y',output],{...options,timeout:90000});
+  const probe=await downloader.execute(downloader.tools.ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration:stream=codec_name,codec_type,width,height','-of','json',output],options),meta=JSON.parse(probe.stdout),video=meta.streams?.find(item=>item.codec_type==='video'),duration=Number(meta.format?.duration),bytes=readFileSync(output);
+  if(!video||video.codec_name!=='h264'||video.width!==720||video.height!==960||meta.streams.some(item=>item.codec_type==='audio')||duration<7.9||duration>8.1||!bytes.length||bytes.length>MAX_ANIMATED_BYTES)throw Error('Invalid cover animation');
+  return {bytes,source,kind};
+ }finally{rmSync(folder,{recursive:true,force:true})}
+}
+export async function prepareAnimatedArtwork(track,options={}){
+ try{const video=await prepareMusicVideoArtwork(track,options);if(video)return video}catch(error){if(options.signal?.aborted)throw error;console.log('Matched music video unavailable; animating the track cover instead')}
+ if(options.signal?.aborted)throw Error('Задание отменено');return prepareCoverAnimation(track,options);
 }
