@@ -21,13 +21,13 @@ async function prepareMusicVideoArtwork(track,{downloader,signal}={}){
   const candidate=videoCandidates(JSON.parse(search.stdout).entries||[],track)[0];
   if(!candidate)return null;
   const url='https://www.youtube.com/watch?v='+candidate.id;
-  await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--no-playlist','--downloader','native','--no-progress','--quiet','--max-filesize','30M','--match-filters','!is_live & duration >= 30 & duration <= 1800','-f','bestvideo[height<=720][filesize<30M][protocol^=http]/bestvideo[height<=480][filesize_approx<30M][protocol^=http]/bestvideo[height<=360][protocol^=http]/best[height<=360][protocol^=http]','--paths',folder,'--output','source.%(ext)s','--',url],{...options,cwd:folder});
+  await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--no-playlist','--downloader','ffmpeg','--download-sections','*'+clipStart(candidate.duration)+'-'+(clipStart(candidate.duration)+8),'--force-keyframes-at-cuts','--ffmpeg-location',downloader.tools.ffmpeg,'--downloader-args','ffmpeg_i:-protocol_whitelist http,https,tcp,tls,crypto,pipe','--downloader-args','ffmpeg_o:-fs 20971520','--no-progress','--quiet','--match-filters','!is_live & duration >= 30 & duration <= 1800','-f','bestvideo[height<=720][protocol^=http]/best[height<=720][protocol^=http]','--paths',folder,'--output','source.%(ext)s','--',url],{...options,cwd:folder});
   const file=readdirSync(folder).find(name=>/^source\.(mp4|webm|mkv)$/.test(name));
   if(!file)throw Error('Video source unavailable');
   const input=realpathSync(join(folder,file));
   if(!input.startsWith(realpathSync(folder)+sep)||!lstatSync(input).isFile()||lstatSync(join(folder,file)).isSymbolicLink()||lstatSync(input).size>30*1024*1024)throw Error('Video source too large');
   const output=join(folder,'cover.mp4');
-  await downloader.execute(downloader.tools.ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-ss',String(clipStart(candidate.duration)),'-i',input,'-t','8','-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-vf','scale=720:960:force_original_aspect_ratio=increase,crop=720:960,setsar=1,fps=24','-c:v','libx264','-preset','fast','-profile:v','main','-pix_fmt','yuv420p','-crf','24','-maxrate','1800k','-bufsize','3600k','-movflags','+faststart','-fs',String(MAX_ANIMATED_BYTES),'-y',output],{...options,timeout:60000});
+  await downloader.execute(downloader.tools.ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-i',input,'-t','8','-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-vf','scale=720:960:force_original_aspect_ratio=increase,crop=720:960,setsar=1,fps=24','-c:v','libx264','-preset','fast','-profile:v','main','-pix_fmt','yuv420p','-crf','24','-maxrate','1800k','-bufsize','3600k','-movflags','+faststart','-fs',String(MAX_ANIMATED_BYTES),'-y',output],{...options,timeout:60000});
   const probe=await downloader.execute(downloader.tools.ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration:stream=codec_name,codec_type,width,height','-of','json',output],{...options,timeout:10000});
   const meta=JSON.parse(probe.stdout),video=meta.streams?.find(s=>s.codec_type==='video'),duration=Number(meta.format?.duration),bytes=readFileSync(output);
   if(!video||video.codec_name!=='h264'||video.width!==720||video.height!==960||meta.streams.some(s=>s.codec_type==='audio')||duration<6||duration>9||!bytes.length||bytes.length>MAX_ANIMATED_BYTES)throw Error('Invalid animated artwork');
@@ -55,7 +55,4 @@ export async function prepareCoverAnimation(track,{downloader,signal,read=public
   return {bytes,source,kind};
  }finally{rmSync(folder,{recursive:true,force:true})}
 }
-export async function prepareAnimatedArtwork(track,options={}){
- try{const video=await prepareMusicVideoArtwork(track,options);if(video)return video}catch(error){if(options.signal?.aborted)throw error;console.log('Matched music video unavailable; animating the track cover instead')}
- if(options.signal?.aborted)throw Error('Задание отменено');return prepareCoverAnimation(track,options);
-}
+export async function prepareAnimatedArtwork(track,options={}){try{return await prepareMusicVideoArtwork(track,options)}catch(error){console.log('Music video download failed: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'));throw error}}

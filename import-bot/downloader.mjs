@@ -17,13 +17,16 @@ export function runProcess(executable,args,{signal,timeout=120000,cwd,env}={}){
     const timer=setTimeout(()=>{timedOut=true;kill()},timeout);timer.unref();const cancel=()=>kill();signal?.addEventListener('abort',cancel,{once:true});
     const done=(error)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);error?reject(error):resolve({stdout,stderr})};
     child.stdout.on('data',data=>{stdout+=data;if(stdout.length>8*1024*1024){kill();done(new Error('Слишком большой ответ источника'))}});child.stderr.on('data',data=>{stderr=(stderr+data).slice(-32000)});
-    child.on('error',e=>done(new Error(e.code==='ENOENT'?'Загрузчик не установлен':e.message)));child.on('close',code=>done(signal?.aborted?new Error('Задание отменено'):timedOut?new Error('Источник слишком долго отвечает'):code!==0?new Error(downloadFailure(stderr)):null));
+    child.on('error',e=>done(new Error(e.code==='ENOENT'?'Загрузчик не установлен':e.message)));child.on('close',code=>done(signal?.aborted?new Error('Задание отменено'):timedOut?new Error('Источник слишком долго отвечает'):code!==0?Object.assign(new Error(downloadFailure(stderr)),{downloadFailureCode:downloadFailureCode(stderr)}):null));
   });
 }
+export function downloadFailureCode(value){const text=String(value||'');if(/sign in to confirm you.?re not a bot|confirm you.?re not a bot|captcha|cloudflare|http error (?:403|429)|rate.limit/i.test(text))return 'PUBLIC_SOURCE_BLOCKED';if(/no supported javascript runtime|javascript (?:runtime|challenge)|challenge solv|ejs.*(?:missing|not available|not found)/i.test(text))return 'JAVASCRIPT_RUNTIME';if(/drm|protected content|encrypted (?:media|stream)/i.test(text))return 'DRM_PROTECTED';if(/sign in|login required|cookies|private video|members.only|authentication|premium|paywall/i.test(text))return 'AUTH_REQUIRED';if(/requested format.*not available|no video formats|no formats found/i.test(text))return 'FORMAT_UNAVAILABLE';if(/max.filesize|larger than|max.*file.*size/i.test(text))return 'FILE_TOO_LARGE';if(/not available in your country|geo.restrict|geographic/i.test(text))return 'REGION_UNAVAILABLE';return 'DOWNLOAD_FAILED'}
 export function downloadFailure(value){
  const message=String(value||'');
  if(/max.filesize|larger than|max.*file.*size/i.test(message))return 'Файл превышает ограничение 50 МБ';
  if(/drm|protected content|encrypted (?:media|stream)/i.test(message))return 'Источник защищён DRM: нужна открытая аудиоверсия или исходный файл';
+ if(/sign in to confirm you.?re not a bot|confirm you.?re not a bot|captcha|cloudflare|http error (?:403|429)|rate.limit/i.test(message))return 'Источник ограничил публичную загрузку (проверка браузера или HTTP 403/429). Нужен другой доступный публичный источник';
+ if(/no supported javascript runtime|javascript (?:runtime|challenge)|challenge solv|ejs.*(?:missing|not available|not found)/i.test(message))return 'Не удалось выполнить JavaScript источника: проверь runtime и yt-dlp-ejs';
  if(/sign in|login required|cookies|private video|members.only|authentication|premium|paywall/i.test(message))return 'Источник требует вход или подписку. Пришли публичную ссылку или исходный файл';
  if(/captcha|confirm you.re not a bot|cloudflare|http error (?:403|429)|rate.limit/i.test(message))return 'Источник ограничил загрузку. Повтори позже или выбери другую ссылку';
  if(/not available in your country|geo.restrict|geographic/i.test(message))return 'Запись недоступна в регионе загрузчика';
