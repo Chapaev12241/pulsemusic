@@ -223,6 +223,8 @@ struct PulseExpandedPlayer: View {
         .onPreferenceChange(PulseSeekFrameKey.self) { seekFrame = $0 }
         .animation(reducedMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: playback.paused)
         .background(PulseMotionBackground(track: store.currentTrack, paused: playback.paused, ready: $animatedReady))
+        // Refresh newly processed artwork when opening the player.
+        .task { await store.refresh() }
         .sheet(item: $selectedArtist) { artist in
             PulseArtistPage(store: store, artist: artist.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }
