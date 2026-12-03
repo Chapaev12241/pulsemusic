@@ -29,7 +29,11 @@ struct PulseRootView: View {
                 Rectangle().fill(PulseTheme.line).frame(width: 1)
                 #endif
                 VStack(spacing: 0) {
+                    #if os(iOS)
+                    if collection != .home { header }
+                    #else
                     header
+                    #endif
                     if collection == .search { PulseSearchView(store: store) }
                     else if collection == .vibe { PulseVibeView(store: store) }
                     else if collection == .dj { PulseDJView(store: store) }
@@ -38,7 +42,7 @@ struct PulseRootView: View {
                     else { ScrollView {
                         LazyVStack(alignment: .leading, spacing: 26) {
                             if collection == .home {
-                                PulseHomeView(select: select, play: { items in if let first = items.first { store.play(first, within: items) } })
+                                PulseHomeView(select: select, account: { showAccount = true })
                             } else {
                                 collectionHeader
                                 if [.library, .liked, .history].contains(collection) { libraryFilters }
@@ -48,6 +52,7 @@ struct PulseRootView: View {
                             if store.uploading { syncStatus }
                         }
                         .padding(.horizontal, contentPadding).padding(.top, 10).padding(.bottom, 24)
+                        .background(collection == .home ? Color(pulseHex: "#111111") : Color.clear)
                     }
                     .refreshable { await store.refresh() }
                     }
@@ -64,7 +69,10 @@ struct PulseRootView: View {
             }
         }
         .animation(systemReducedMotion || appReducedMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: collection)
-        .background(PulseAmbientBackground()).foregroundStyle(PulseTheme.text).font(PulseTheme.body(15))
+        .background {
+            if collection == .home { Color(pulseHex: "#111111").ignoresSafeArea() }
+            else { PulseAmbientBackground() }
+        }.foregroundStyle(PulseTheme.text).font(PulseTheme.body(15))
         #if os(macOS)
         .frame(minWidth: 840, minHeight: 580)
         #endif
@@ -201,59 +209,132 @@ struct PulseRootView: View {
 
 struct PulseHomeView: View {
     @EnvironmentObject private var store: PulseStore
+    @Environment(\.pulseReducedMotion) private var reducedMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     let select: (PulseCollection) -> Void
-    let play: ([PulseTrack]) -> Void
+    let account: () -> Void
     @State private var selectedCollection: PulseMusicCollection?
+    @State private var selectedPlaylist: PulsePlaylistItem?
+    @State private var selectedArtist: PulseArtistSelection?
     @State private var showingYearRecap = false
-    private var collections: [PulseMusicCollection] { PulseMusicCollection.make(store.tracks) }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            PulseHero(count: store.tracks.count) { store.playWave() }
-            PulseYearRecapEntry { showingYearRecap = true }
-            Button { select(.dj) } label: {
-                HStack(spacing: 18) {
-                    Image(systemName: "waveform").font(PulseTheme.body(24)).foregroundStyle(PulseTheme.accent)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("DJ-микс").font(PulseTheme.body(17, weight: .semibold))
-                        Text("В одном ритме с тобой").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
-                    }
-                    Spacer(); Image(systemName: "arrow.up.right").foregroundStyle(PulseTheme.accent)
-                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(PulseTheme.panel, in: RoundedRectangle(cornerRadius: 22))
-            }.buttonStyle(PulseTactileButton())
-            sectionTitle("Коллекции", subtitle: "") { select(.catalog) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 18)], alignment: .leading, spacing: 24) {
-                ForEach(collections) { collection in
-                    if collection.id.hasPrefix("artist-") {
-                        PulseArtistCard(store: store, artist: collection.name, size: 150).frame(maxWidth: .infinity)
-                    } else {
-                        Button { selectedCollection = collection } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                GeometryReader { proxy in PulseArtworkView(track: collection.tracks.first, size: proxy.size.width, radius: 16) }.aspectRatio(1, contentMode: .fit)
-                                Text(collection.name).font(PulseTheme.body(16, weight: .semibold)).lineLimit(2)
-                                Text(collection.caption).font(PulseTheme.body(13)).foregroundStyle(PulseTheme.muted)
-                            }
-                        }.buttonStyle(PulseTactileButton())
-                    }
-                }
-            }
-            sectionTitle("Слушай сейчас", subtitle: "") { select(.catalog) }
-            LazyVStack(spacing: 0) {
-                ForEach(Array(store.tracks.prefix(6).enumerated()), id: \.element.id) { index, track in
-                    PulseTrackRow(track: track, index: index + 1) { store.play(track, within: store.tracks) }
-                    Rectangle().fill(PulseTheme.line).frame(height: 1).padding(.leading, 70)
-                }
-            }.padding(.top, -18)
-        }.sheet(isPresented: $showingYearRecap) { PulseYearRecapView(store: store) }
-        .sheet(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+    @State private var musicOnly = false
+    private var library: PulseHomeLibrary {
+        PulseHomeLibrary.make(tracks: store.tracks, playlists: store.state.playlists, liked: store.state.liked, history: store.state.history, likedCover: store.state.playlistCovers["liked"])
     }
-    private func sectionTitle(_ title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(PulseTheme.display(25))
-                
+    var body: some View {
+        let content = library
+        VStack(alignment: .leading, spacing: 28) {
+            filters
+            quickGrid(musicOnly ? content.musicQuick : content.quick)
+            PulseYearRecapEntry { showingYearRecap = true }
+            listeningActions
+            if !content.recent.isEmpty {
+                shelf("Снова включить") {
+                    ForEach(content.recent.prefix(10)) { track in
+                        PulseHomeTrackCard(track: track) { store.play(track, within: content.recent) }
+                    }
+                }
             }
-            Spacer()
-            Button(action: action) { Image(systemName: "arrow.up.right").font(PulseTheme.body(15)).frame(width: 34, height: 34).background(PulseTheme.raised, in: Circle()) }.buttonStyle(PulseTactileButton()).accessibilityLabel("Вся музыка")
+            if !content.artists.isEmpty {
+                shelf(content.recent.isEmpty && store.state.liked.isEmpty ? "Исполнители в Pulse" : "Твои исполнители") {
+                    ForEach(content.artists.prefix(10)) { artist in
+                        PulseHomeArtistMixCard(artist: artist) { selectedArtist = PulseArtistSelection(name: artist.name) }
+                    }
+                }
+            }
+            if !content.moods.isEmpty {
+                shelf("Под настроение") {
+                    ForEach(content.moods) { collection in
+                        PulseHomeCollectionCard(collection: collection) { selectedCollection = collection }
+                    }
+                }
+            }
+            if content.recent.isEmpty && !store.tracks.isEmpty {
+                shelf("Начни с этого") {
+                    ForEach(store.tracks.prefix(10)) { track in
+                        PulseHomeTrackCard(track: track) { store.play(track, within: store.tracks) }
+                    }
+                }
+            }
+        }
+        .animation(reducedMotion ? nil : .easeInOut(duration: 0.2), value: musicOnly)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showingYearRecap) { PulseYearRecapView(store: store) }
+        #else
+        .sheet(isPresented: $showingYearRecap) { PulseYearRecapView(store: store) }
+        #endif
+        .sheet(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+        .sheet(item: $selectedPlaylist) { PulseHomePlaylistPage(store: store, item: $0).tint(PulseTheme.accent) }
+        .sheet(item: $selectedArtist) { PulseArtistPage(store: store, artist: $0.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+    }
+    private var filters: some View {
+        HStack(spacing: 12) {
+            Button(action: account) { PulseAvatarView(profile: store.social.profile, size: 38).frame(width: 44, height: 44) }
+                .buttonStyle(PulseTactileButton(feedback: .navigation)).accessibilityLabel(store.signedIn ? "Открыть профиль" : "Войти в Pulse")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filter("Всё", selected: !musicOnly) { musicOnly = false }
+                    filter("Музыка", selected: musicOnly) { musicOnly = true }
+                    Button { showingYearRecap = true } label: {
+                        Text("Итоги 2026").font(PulseTheme.body(14, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 17).frame(minHeight: 44)
+                            .background(LinearGradient(colors: [Color(pulseHex: "#52604C"), Color(pulseHex: "#6E63B0"), Color(pulseHex: "#4E7492")], startPoint: .topLeading, endPoint: .bottomTrailing), in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                    }.buttonStyle(PulseTactileButton())
+                }
+            }
+        }.padding(.top, 2)
+        .accessibilityElement(children: .contain)
+    }
+    private func filter(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(PulseTheme.body(14, weight: selected ? .bold : .medium))
+                .foregroundStyle(selected ? .black : .white).padding(.horizontal, 17).frame(minHeight: 44)
+                .background(selected ? PulseTheme.accent : Color(pulseHex: "#272727"), in: Capsule())
+        }.buttonStyle(PulseTactileButton()).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    @ViewBuilder private func quickGrid(_ shortcuts: [PulseHomeShortcut]) -> some View {
+        if shortcuts.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Твоя музыка начнётся здесь").font(PulseTheme.display(25))
+                Text("Найди первый трек. Исполнители и плейлисты появятся на главной.").font(PulseTheme.body(14)).foregroundStyle(PulseTheme.muted)
+                Button("Найти музыку") { select(.search) }.buttonStyle(PulsePrimaryButton())
+            }.padding(.vertical, 12)
+        } else {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 8) {
+                ForEach(shortcuts) { shortcut in
+                    PulseHomeQuickTile(shortcut: shortcut) { open(shortcut) }
+                }
+            }
+        }
+    }
+    private var listeningActions: some View {
+        HStack(spacing: 10) {
+            Button { store.playWave() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform").foregroundStyle(PulseTheme.accent)
+                    Text("Твоя волна").font(PulseTheme.body(14, weight: .bold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "play.fill").font(.system(size: 12))
+                }.padding(.horizontal, 15).frame(height: 48).background(Color(pulseHex: "#222222"), in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(PulseTactileButton(feedback: .transport)).disabled(store.tracks.isEmpty)
+            Button { select(.dj) } label: {
+                HStack(spacing: 9) { Image(systemName: "slider.horizontal.3"); Text("DJ").font(PulseTheme.body(14, weight: .bold)) }
+                    .padding(.horizontal, 18).frame(height: 48).background(Color(pulseHex: "#222222"), in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(PulseTactileButton(feedback: .navigation)).accessibilityLabel("Открыть DJ-микс")
+        }.foregroundStyle(.white)
+    }
+    private func shelf<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(PulseTheme.body(25, weight: .bold)).foregroundStyle(.white)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 16, content: content).padding(.bottom, 4)
+            }
+        }
+    }
+    private func open(_ shortcut: PulseHomeShortcut) {
+        switch shortcut.destination {
+        case .playlist(let playlist): selectedPlaylist = playlist
+        case .artist(let artist): selectedArtist = PulseArtistSelection(name: artist.name)
         }
     }
 }
