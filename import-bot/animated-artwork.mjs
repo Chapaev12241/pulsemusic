@@ -78,10 +78,18 @@ async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
  }finally{rmSync(folder,{recursive:true,force:true})}
 }
 
+const appleVideoCatalogs=new Map();
 async function prepareAppleVideoArtwork(track,{downloader,signal,read=publicRead}={}){
- const query=new URLSearchParams({term:track.artist+' '+track.title,entity:'musicVideo',limit:'50'});
- const response=await read('https://itunes.apple.com/search?'+query,{max:2*1024*1024,signal});
- const items=JSON.parse(response.bytes.toString('utf8')).results||[];
+ // Search the full artist video catalog: combined title queries often omit exact matches.
+ const key=recordingKey(track.artist);
+ let items=appleVideoCatalogs.get(key);
+ if(!items){
+  const query=new URLSearchParams({term:track.artist,entity:'musicVideo',limit:'200'});
+  const response=await read('https://itunes.apple.com/search?'+query,{max:2*1024*1024,signal});
+  items=JSON.parse(response.bytes.toString('utf8')).results||[];
+  if(appleVideoCatalogs.size>=128)appleVideoCatalogs.clear();
+  appleVideoCatalogs.set(key,items);
+ }
  const candidate=items.find(item=>item.kind==='music-video'&&importArtistMatches(item.artistName,track.artist)&&recordingKey(recordingTitle(item.trackName))===recordingKey(recordingTitle(track.title))&&item.previewUrl);
  if(!candidate)return null;
  const url=new URL(candidate.previewUrl);
