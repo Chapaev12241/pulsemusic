@@ -44,4 +44,22 @@ jobs:
         continue-on-error: true
         run: node import-bot/probe.mjs
       - name: Process queued imports
-        run: node import-bot/runner.mjs
+        run: |
+          set -o pipefail
+          node import-bot/runner.mjs 2>&1 | tee /tmp/pulse-import-result.log
+      - name: Publish artwork processing report
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, json
+          lines = pathlib.Path('/tmp/pulse-import-result.log').read_text().splitlines() if pathlib.Path('/tmp/pulse-import-result.log').exists() else []
+          reports = [line.split('Artwork backfill progress: ', 1)[1] for line in lines if 'Artwork backfill progress: ' in line]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              report.write('## Видеообложки Pulse\n\n')
+              if reports:
+                  data = json.loads(reports[-1])
+                  for key, label in [('catalogAnimated', 'Готовые видео'), ('catalogTotal', 'Всего треков'), ('queued', 'В очереди'), ('unavailable', 'Клип не найден'), ('error', 'Ошибки загрузки')]:
+                      report.write(f'- {label}: {data.get(key, 0)}\n')
+              else:
+                  report.write('Обработка клипов в этом запуске не выполнялась. Проверьте шаг Process queued imports.\n')
+          PY
