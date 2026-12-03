@@ -87,17 +87,6 @@ struct PulseRootView: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: shakePulse)
-        .overlay {
-            if shakeFlash {
-                ZStack {
-                    Circle().stroke(PulseTheme.accent.opacity(0.75), lineWidth: 3).frame(width: 150, height: 150)
-                    Circle().stroke(Color.pulseHex("#9B8CFF").opacity(0.5), lineWidth: 2).frame(width: 220, height: 220)
-                    Image(systemName: "shuffle").font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
-                }
-                .transition(.scale(scale: 0.55).combined(with: .opacity))
-                .allowsHitTesting(false)
-            }
-        }
         #endif
         #if os(macOS)
         .frame(minWidth: 840, minHeight: 580)
