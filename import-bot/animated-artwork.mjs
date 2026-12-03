@@ -3,6 +3,7 @@ import {join,dirname,sep} from 'node:path';
 import {privateDirectory} from './core.mjs';
 import {publicRead} from './tunemir.mjs';
 import {recordingCandidates,recordingTitle} from './downloader.mjs';
+import {discoverOfficialMusicVideos,musicVideoTitle} from './video-discovery.mjs';
 import {recordingKey,importArtistMatches} from './request.mjs';
 
 export const MAX_ANIMATED_BYTES=8*1024*1024;
@@ -59,11 +60,12 @@ export async function prepareCoverAnimation(track,{downloader,signal,read=public
 // Verified against the host's own artist-upload anniversary article. No guessed mirrors or fan edits.
 export const VERIFIED_MUSIC_VIDEOS=Object.freeze([{artist:'YOASOBI',title:'アイドル',url:'https://www.nicovideo.jp/watch/sm42070239',id:'sm42070239',uploaderId:'86488427',provenance:'https://originalnews.nico/458123'}]);
 export function verifiedMusicVideo(track){return VERIFIED_MUSIC_VIDEOS.find(item=>importArtistMatches(track.artist,item.artist)&&recordingKey(recordingTitle(track.title))===recordingKey(item.title))}
-export function verifiedVideoMetadata(meta,source){const key=recordingKey(recordingTitle(meta.title));return meta.id===source.id&&String(meta.uploader_id)===source.uploaderId&&meta.availability==='public'&&!meta.is_live&&!meta.was_live&&Number(meta.duration)>=53&&Number(meta.duration)<=1800&&[recordingKey(source.title),recordingKey(source.artist)+recordingKey(source.title)].includes(key)}
+export function verifiedVideoMetadata(meta,source){const key=recordingKey(musicVideoTitle(meta.title)),author=source.provider==='vimeo'?String(meta.uploader_url||'').replace(/\/$/,'')===source.profile:String(meta.uploader_id)===source.uploaderId;return String(meta.id)===source.id&&author&&(meta.availability==='public'||source.provider==='vimeo'&&meta.availability==null)&&!meta.is_live&&!meta.was_live&&Number(meta.duration)>=53&&Number(meta.duration)<=1800&&[recordingKey(source.title),recordingKey(source.artist)+recordingKey(source.title)].includes(key)}
 async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
  const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
  try{
   const options={signal,timeout:240000,env:environment(downloader)};
+  const details=await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--no-playlist','--skip-download','--dump-single-json','--',source.url],{...options,timeout:45000});if(!verifiedVideoMetadata(JSON.parse(details.stdout),source))throw Error('Video uploader or title did not match the verified source');
   // Native HLS is required here: direct remote ffmpeg sections produced invalid NAL units in a real test.
   // yt-dlp fetches and handles the source's ordinary public, non-DRM HLS rendition; no login/cookies.
   await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--no-playlist','--downloader','native','--downloader','dash,m3u8:native','--concurrent-fragments','4','--no-progress','--quiet','--max-filesize','60M','--match-filters','!is_live & duration >= 53 & duration <= 1800','-f','bestvideo[height<=720]/best[height<=720]','--write-info-json','--paths',folder,'--output','source.%(ext)s','--',source.url],{...options,cwd:folder});
@@ -77,6 +79,7 @@ async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
 }
 export async function prepareAnimatedArtwork(track,options={}){
  let original;try{const clip=await prepareMusicVideoArtwork(track,options);if(clip)return clip}catch(error){if(options.signal?.aborted)throw error;original=error;console.log('Music video download failed: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'))}
- const verified=verifiedMusicVideo(track);if(verified){console.log('Trying verified artist-upload music-video source');return prepareVerifiedMusicVideo(track,verified,options)}
+ const known=verifiedMusicVideo(track),sources=known?[known]:[];try{sources.push(...await (options.discover||discoverOfficialMusicVideos)(track,options))}catch(error){if(options.signal?.aborted)throw error;original=original||error}
+ const seen=new Set();for(const source of sources){if(seen.has(source.url))continue;seen.add(source.url);try{console.log('Trying verified artist-upload music-video source');return await prepareVerifiedMusicVideo(track,source,options)}catch(error){if(options.signal?.aborted)throw error;original=error;console.log('Verified music video unavailable: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'))}}
  if(original)throw original;return null;
 }

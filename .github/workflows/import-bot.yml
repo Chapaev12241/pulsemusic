@@ -38,7 +38,7 @@ jobs:
       - name: Install Chromium for public playlist pages
         run: ./import-bot/node_modules/.bin/playwright install --with-deps --only-shell chromium
       - name: Test importer
-        run: node --test import-bot/animated-artwork.test.mjs import-bot/test.mjs import-bot/open-media.test.mjs import-bot/catalog.test.mjs import-bot/selection.test.mjs import-bot/playlist-transfer.test.mjs import-bot/recording.test.mjs import-bot/recording-resolver.test.mjs import-bot/spotify-browser.test.mjs
+        run: node --test import-bot/video-discovery.test.mjs import-bot/animated-artwork.test.mjs import-bot/test.mjs import-bot/open-media.test.mjs import-bot/catalog.test.mjs import-bot/selection.test.mjs import-bot/playlist-transfer.test.mjs import-bot/recording.test.mjs import-bot/recording-resolver.test.mjs import-bot/spotify-browser.test.mjs
       - name: Check public source downloads
         if: github.event_name == 'workflow_dispatch' && inputs.probe == true
         continue-on-error: true
