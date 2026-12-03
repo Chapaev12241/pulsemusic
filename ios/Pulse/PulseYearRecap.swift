@@ -59,7 +59,8 @@ struct PulseYearRecapStats {
         return Self(year: year, plays: records.count, uniqueTracks: counts.count,
                     listeningDays: Set(records.map { calendar.startOfDay(for: $0.1) }).count,
                     unavailablePlays: records.filter { known[$0.0] == nil }.count,
-                    isPartial: history.count >= 500, songs: songs, artists: artists, firstSavedSong: first, firstSavedAt: oldest?.1)
+                    // History is now stored without the old 500-entry ceiling.
+                    isPartial: false, songs: songs, artists: artists, firstSavedSong: first, firstSavedAt: oldest?.1)
     }
     private static func dateParsers() -> [ISO8601DateFormatter] {
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -427,7 +428,7 @@ struct PulseYearRecapView: View {
         var lines = ["Мой \(String(year)) в Pulse", "\(recap.plays) прослушиваний · \(recap.uniqueTracks) разных треков · \(recap.listeningDays) дней с музыкой"]
         if let artist = recap.artists.first { lines.append("Главный исполнитель: " + artist.name) }
         if let song = recap.songs.first { lines.append("Трек на повторе: " + song.track.artist + " — " + song.track.title) }
-        lines.append(recap.isPartial ? "По последним 500 записям истории Pulse." : "По сохранённой истории Pulse.")
+        lines.append("По всей сохранённой истории Pulse.")
         return lines.joined(separator: "\n")
     }
 }

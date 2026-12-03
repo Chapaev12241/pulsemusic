@@ -70,6 +70,8 @@ final class PulseMotionPlayback: ObservableObject {
         stop()
         guard let remote, let file = await PulseMotionCache.shared.file(remote), !Task.isCancelled else { return }
         let player = AVQueuePlayer(); player.isMuted = true
+        player.actionAtItemEnd = .none
+        player.automaticallyWaitsToMinimizeStalling = false
         player.preventsDisplaySleepDuringVideoPlayback = false
         #if os(iOS)
         player.audiovisualBackgroundPlaybackPolicy = .pauses
@@ -97,7 +99,9 @@ struct PulseMotionBackground: View {
                 GeometryReader { geometry in
                     PulseMotionSurface(player: player) { displayed in
                         guard motion.player === player else { return }
-                        ready = displayed && enabled
+                        // AVPlayerLooper can report a transient not-ready state while swapping
+                        // loop items. Keeping the layer mounted avoids a static-cover flash.
+                        if displayed { ready = true }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()

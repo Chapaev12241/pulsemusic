@@ -86,3 +86,32 @@ struct PulseGlassLifecycle: View {
             .onDisappear { PulseGlassMotion.shared.setEnabled(false) }
     }
 }
+
+#if os(iOS)
+@MainActor
+final class PulseShakeDetector: ObservableObject {
+    private let manager = CMMotionManager()
+    private var lastShake = Date.distantPast
+    var onShake: (() -> Void)?
+    func start() {
+        guard manager.isAccelerometerAvailable, !manager.isAccelerometerActive else { return }
+        manager.accelerometerUpdateInterval = 1.0 / 30.0
+        manager.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let a = data?.acceleration else { return }
+            let magnitude = sqrt(a.x*a.x + a.y*a.y + a.z*a.z)
+            guard magnitude > 2.35, Date().timeIntervalSince(self.lastShake) > 1.0 else { return }
+            self.lastShake = Date(); self.onShake?()
+        }
+    }
+    func stop() { manager.stopAccelerometerUpdates() }
+    deinit { manager.stopAccelerometerUpdates() }
+}
+struct PulseShakeModifier: ViewModifier {
+    @StateObject private var detector = PulseShakeDetector()
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        content.task { detector.onShake = action; detector.start() }.onDisappear { detector.stop() }
+    }
+}
+extension View { func pulseShakeAction(_ action: @escaping () -> Void) -> some View { modifier(PulseShakeModifier(action: action)) } }
+#endif

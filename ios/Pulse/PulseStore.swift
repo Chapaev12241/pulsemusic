@@ -274,6 +274,16 @@ final class PulseStore: ObservableObject {
         queue += shuffled.filter { recent.contains($0.id) }
         if let first = queue.first { play(first, within: queue) }
     }
+    /// Rebuild the whole listening queue so a shake changes the vibe, not just one song.
+    func shakeVibe() {
+        guard !tracks.isEmpty else { return }
+        let current = currentID
+        var queue = tracks.filter { $0.id != current }.shuffled()
+        // Start on a different track, then keep the previous one available later in the vibe.
+        if let currentTrack { queue.append(currentTrack) }
+        guard let first = queue.first else { return }
+        play(first, within: queue)
+    }
     func setPlaylistCover(_ id: String, url: URL) async {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }

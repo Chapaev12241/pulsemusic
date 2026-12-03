@@ -8,6 +8,8 @@ struct PulseRootView: View {
     @State private var collection: PulseCollection = .home
     @State private var showAccount = false
     @State private var importing = false
+    @State private var shakePulse = 0
+    @State private var shakeFlash = false
     @Namespace private var tabAnimation
     private var visibleTracks: [PulseTrack] {
         let values: [PulseTrack]
@@ -73,6 +75,30 @@ struct PulseRootView: View {
             if collection == .home { Color(pulseHex: "#111111").ignoresSafeArea() }
             else { PulseAmbientBackground() }
         }.foregroundStyle(PulseTheme.text).font(PulseTheme.body(15))
+        #if os(iOS)
+        .pulseShakeAction {
+            // A shake is a deliberate queue reset, with the player animation showing the handoff.
+            shakePulse += 1
+            shakeFlash = true
+            store.shakeVibe()
+            Task {
+                try? await Task.sleep(for: .milliseconds(520))
+                await MainActor.run { shakeFlash = false }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: shakePulse)
+        .overlay {
+            if shakeFlash {
+                ZStack {
+                    Circle().stroke(PulseTheme.accent.opacity(0.75), lineWidth: 3).frame(width: 150, height: 150)
+                    Circle().stroke(Color.pulseHex("#9B8CFF").opacity(0.5), lineWidth: 2).frame(width: 220, height: 220)
+                    Image(systemName: "shuffle").font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
+                }
+                .transition(.scale(scale: 0.55).combined(with: .opacity))
+                .allowsHitTesting(false)
+            }
+        }
+        #endif
         #if os(macOS)
         .frame(minWidth: 840, minHeight: 580)
         #endif
