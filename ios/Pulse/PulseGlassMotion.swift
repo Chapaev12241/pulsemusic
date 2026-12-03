@@ -92,6 +92,8 @@ struct PulseGlassLifecycle: View {
 final class PulseShakeDetector: ObservableObject {
     private let manager = CMMotionManager()
     private var lastShake = Date.distantPast
+    private var firstImpulse: Date?
+    private var armed = true
     var onShake: (() -> Void)?
     func start() {
         guard manager.isAccelerometerAvailable, !manager.isAccelerometerActive else { return }
@@ -99,8 +101,19 @@ final class PulseShakeDetector: ObservableObject {
         manager.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
             guard let self, let a = data?.acceleration else { return }
             let magnitude = sqrt(a.x*a.x + a.y*a.y + a.z*a.z)
-            guard magnitude > 2.35, Date().timeIntervalSince(self.lastShake) > 1.0 else { return }
-            self.lastShake = Date(); self.onShake?()
+            // Require two distinct impulses, with a quiet interval between them.
+            if magnitude < 1.5 { self.armed = true }
+            let now = Date()
+            guard self.armed, magnitude > 2.35, now.timeIntervalSince(self.lastShake) > 1.2 else { return }
+            self.armed = false
+            if let first = self.firstImpulse, now.timeIntervalSince(first) >= 0.18,
+               now.timeIntervalSince(first) <= 1.1 {
+                self.firstImpulse = nil
+                self.lastShake = now
+                self.onShake?()
+            } else {
+                self.firstImpulse = now
+            }
         }
     }
     func stop() { manager.stopAccelerometerUpdates() }
