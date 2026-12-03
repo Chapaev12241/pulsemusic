@@ -114,4 +114,52 @@ struct PulseShakeModifier: ViewModifier {
     }
 }
 extension View { func pulseShakeAction(_ action: @escaping () -> Void) -> some View { modifier(PulseShakeModifier(action: action)) } }
+
+private struct PulseShakeTransition: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var active = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(active && !reducedMotion ? 0.965 : 1)
+            .blur(radius: active && !reducedMotion ? 2 : 0)
+            .overlay {
+                PulseShakeRipple(active: active, reducedMotion: reducedMotion)
+            }
+            .task(id: trigger) {
+                guard trigger > 0 else { return }
+                // Cancellation keeps repeated shakes from leaving the interface transformed.
+                withAnimation(.easeOut(duration: 0.16)) { active = true }
+                do { try await Task.sleep(for: .milliseconds(220)) }
+                catch { active = false; return }
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { active = false }
+            }
+    }
+}
+
+private struct PulseShakeRipple: View {
+    let active: Bool
+    let reducedMotion: Bool
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.purple.opacity(0.7), lineWidth: 3)
+                .frame(width: 210, height: 210)
+            Circle().stroke(PulseTheme.accent.opacity(0.5), lineWidth: 2)
+                .frame(width: 280, height: 280)
+            Image(systemName: "shuffle")
+                .font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
+        }
+        .scaleEffect(reducedMotion ? 1 : active ? 1.15 : 0.65)
+        .opacity(active ? 1 : 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func pulseShakeTransition(trigger: Int) -> some View {
+        modifier(PulseShakeTransition(trigger: trigger))
+    }
+}
 #endif
