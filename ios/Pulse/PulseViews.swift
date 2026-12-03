@@ -86,7 +86,7 @@ struct PulseRootView: View {
                 await MainActor.run { shakeFlash = false }
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: shakePulse)
+        .pulseShakeTransition(trigger: shakePulse)
         #endif
         #if os(macOS)
         .frame(minWidth: 840, minHeight: 580)
