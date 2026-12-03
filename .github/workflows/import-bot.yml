@@ -17,7 +17,7 @@ permissions:
   id-token: write
 concurrency:
   group: pulse-import-bot
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   import:
     runs-on: ubuntu-latest
