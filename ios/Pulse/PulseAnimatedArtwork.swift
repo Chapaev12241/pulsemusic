@@ -31,7 +31,13 @@ actor PulseMotionCache {
                       response.mimeType == "video/mp4",
                       let size = try FileManager.default.attributesOfItem(atPath: temporary.path)[.size] as? NSNumber,
                       size.intValue > 0, size.intValue <= 8 * 1024 * 1024 else { return nil }
-                let asset = AVURLAsset(url: temporary)
+                // URLSession names downloads *.tmp. AVFoundation can reject
+                // otherwise valid MP4 bytes at that URL ("Cannot Open"). Give
+                // the local asset its real media extension before inspection.
+                let staged = folder.appendingPathComponent(UUID().uuidString + ".partial.mp4")
+                try FileManager.default.moveItem(at: temporary, to: staged)
+                defer { try? FileManager.default.removeItem(at: staged) }
+                let asset = AVURLAsset(url: staged)
                 let duration = try await asset.load(.duration).seconds
                 guard duration.isFinite, duration > 0, duration <= 15,
                       !(try await asset.loadTracks(withMediaType: .video)).isEmpty else { return nil }
@@ -42,9 +48,10 @@ actor PulseMotionCache {
                     let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
                     if let date = values?.contentModificationDate, date < Date().addingTimeInterval(-86400) { try? FileManager.default.removeItem(at: file) }
                 }
-                let count = (try? FileManager.default.contentsOfDirectory(atPath: folder.path).count) ?? 0
+                let cached = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                let count = cached.filter { !$0.hasSuffix(".partial.mp4") }.count
                 guard count < 24 else { return nil }
-                try FileManager.default.moveItem(at: temporary, to: local)
+                try FileManager.default.moveItem(at: staged, to: local)
                 return local
             } catch { return nil }
         }
