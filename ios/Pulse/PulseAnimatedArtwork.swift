@@ -92,6 +92,11 @@ struct PulseMotionBackground: View {
     @StateObject private var motion = PulseMotionPlayback()
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var enabled: Bool { !reduceMotion && !lowPower && phase == .active }
+    private var videoURL: URL? {
+        guard let track else { return nil }
+        // Probe the track endpoint even when a saved metadata snapshot lacks its video URL.
+        return URL(string: track.animatedArtwork ?? "https://pulse-vibe-music.desyatnichenkoiosyf2.chatgpt.site/api/animated-artwork/" + track.id)
+    }
     var body: some View {
         ZStack {
             PulseAmbientBackground()
@@ -110,9 +115,9 @@ struct PulseMotionBackground: View {
             }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-        .task(id: enabled ? track?.animatedArtwork : nil) {
+        .task(id: enabled ? videoURL : nil) {
             ready = false
-            await motion.load(enabled ? track?.animatedArtwork.flatMap(URL.init(string:)) : nil)
+            await motion.load(enabled ? videoURL : nil)
             motion.setPlaying(enabled && !paused)
         }
         .onChange(of: paused) { _, value in motion.setPlaying(enabled && !value) }
