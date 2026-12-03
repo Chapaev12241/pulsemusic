@@ -84,7 +84,12 @@ enum PulseLibrary {
         var values = publicTracks
         var positions = Dictionary(uniqueKeysWithValues: values.enumerated().map { ($0.element.id, $0.offset) })
         for track in ownedTracks {
-            if let position = positions[track.id] { values[position] = track }
+            if let position = positions[track.id] {
+                // Owned audio metadata may lag the public video backfill.
+                var merged = track
+                merged.animatedArtwork = track.animatedArtwork ?? values[position].animatedArtwork
+                values[position] = merged
+            }
             else { positions[track.id] = values.count; values.append(track) }
         }
         // Download indexes are snapshots, not current catalog metadata. Audio
