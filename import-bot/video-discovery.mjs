@@ -12,7 +12,19 @@ export function musicVideoTitle(value){return recordingTitle(String(value||'').r
 export function exactVideoTitle(value,track){const title=recordingKey(musicVideoTitle(value)),wanted=recordingKey(musicVideoTitle(track.title)),artist=recordingKey(track.artist);return !!wanted&&[wanted,artist+wanted,wanted+artist].includes(title)}
 export function isMusicVideoTitle(value){return !/\b(?:live|concert|cover|reaction|teaser|trailer|shorts?|behind the scenes|lyrics?|visuali[sz]er|audio)\b|歌ってみた|踊ってみた|弾いてみた|歌枠|演奏してみた|\bMMD\b|концерт|кавер|реакция|тизер|текст песни/iu.test(value||'')}
 export function officialVideoProfiles(artist,relations,provenance){const found=[];for(const relation of relations||[]){if(relation.ended||!['video channel','youtube','free streaming','streaming'].includes(relation.type))continue;let url;try{url=new URL(relation.url?.resource)}catch{continue}if(url.protocol!=='https:'||url.username||url.password||url.port)continue;const nico=url.hostname==='www.nicovideo.jp'&&url.pathname.match(/^\/user\/(\d+)\/?$/);if(nico)found.push({artist,provider:'niconico',uploaderId:nico[1],profile:'https://www.nicovideo.jp/user/'+nico[1],provenance});else if(url.hostname==='vimeo.com'&&/^\/[A-Za-z][A-Za-z0-9_-]*\/?$/.test(url.pathname))found.push({artist,provider:'vimeo',profile:url.origin+url.pathname.replace(/\/$/,''),provenance})}return found}
-async function readJSON(url,read,signal,options={}){const bounded=signal?AbortSignal.any([signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000);return JSON.parse((await read(url,{max:2*1024*1024,signal:bounded,...options})).bytes.toString('utf8'))}
+// Public metadata services can briefly return 503. Retry before consuming a clip job attempt.
+async function readJSON(url,read,signal,options={}){
+ for(let attempt=0;attempt<3;attempt++){
+  try{
+   const bounded=signal?AbortSignal.any([signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000);
+   return JSON.parse((await read(url,{max:2*1024*1024,signal:bounded,...options})).bytes.toString('utf8'));
+  }catch(error){
+   if(signal?.aborted||attempt===2||!/503|502|504|timeout|fetch failed/i.test(String(error.message)))throw error;
+   await new Promise(resolve=>setTimeout(resolve,1500*(attempt+1)));
+  }
+ }
+}
+
 async function resolveArtistChannels(artist,{read=publicRead,signal}={}){
  const trusted=TRUSTED_VIDEO_CHANNELS.filter(channel=>importArtistMatches(channel.artist,artist));if(trusted.length)return trusted;
  const key=recordingKey(artist);if(channelCache.has(key))return channelCache.get(key);if(channelCache.size>=256)channelCache.clear();
