@@ -204,10 +204,12 @@ struct PulseHomeView: View {
     let select: (PulseCollection) -> Void
     let play: ([PulseTrack]) -> Void
     @State private var selectedCollection: PulseMusicCollection?
+    @State private var showingYearRecap = false
     private var collections: [PulseMusicCollection] { PulseMusicCollection.make(store.tracks) }
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             PulseHero(count: store.tracks.count) { store.playWave() }
+            PulseYearRecapEntry { showingYearRecap = true }
             Button { select(.dj) } label: {
                 HStack(spacing: 18) {
                     Image(systemName: "waveform").font(PulseTheme.body(24)).foregroundStyle(PulseTheme.accent)
@@ -241,7 +243,8 @@ struct PulseHomeView: View {
                     Rectangle().fill(PulseTheme.line).frame(height: 1).padding(.leading, 70)
                 }
             }.padding(.top, -18)
-        }.sheet(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+        }.sheet(isPresented: $showingYearRecap) { PulseYearRecapView(store: store) }
+        .sheet(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
     }
     private func sectionTitle(_ title: String, subtitle: String, action: @escaping () -> Void) -> some View {
         HStack(alignment: .bottom) {

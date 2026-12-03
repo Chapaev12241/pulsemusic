@@ -65,8 +65,9 @@ async function importInstallArtworkDemo(env,owner){
   const bytes=Uint8Array.from(atob(asset.data),c=>c.charCodeAt(0));if(bytes.length>8*1024*1024||String.fromCharCode(...bytes.slice(4,8))!=='ftyp')continue;
   const digest=hex(await crypto.subtle.digest('SHA-256',bytes)),marker='animated-artwork/demo-applied/'+demo.id+'/'+digest;
   if(await env.BUCKET.head(marker))continue;
-  const key='animated-artwork/'+demo.id+'/'+digest+'.mp4';await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:'video/mp4'},customMetadata:{kind:'cover-animation-demo'}});
+  const key='animated-artwork/'+demo.id+'/'+digest+'.mp4';await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:'video/mp4'},customMetadata:{kind:demo.kind==='music-video'?'music-video':'cover-animation-demo',source:demo.source||''}});
   await env.DB.prepare('UPDATE pulse_catalog SET animated_artwork_key=?,cover_url=COALESCE(?,cover_url) WHERE id=? AND deleted_at IS NULL AND (is_public=1 OR owner_id=?)').bind(key,demo.cover||null,demo.id,owner).run();
+  await env.DB.prepare("UPDATE pulse_artwork_backfill SET status='done',note=?,lease=NULL,lease_until=0,updated_at=? WHERE track_id=?").bind(demo.kind==='music-video'?'music-video':'cover-animation-demo',Date.now(),demo.id).run();
   await env.BUCKET.put(marker,'applied');console.log('Installed owner-requested motion demo',demo.id);
  }
  // Only the explicitly requested example may use a static-cover animation.

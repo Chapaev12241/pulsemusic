@@ -2,7 +2,8 @@ import {readFileSync,readdirSync,realpathSync,lstatSync,rmSync,writeFileSync} fr
 import {join,dirname,sep} from 'node:path';
 import {privateDirectory} from './core.mjs';
 import {publicRead} from './tunemir.mjs';
-import {recordingCandidates} from './downloader.mjs';
+import {recordingCandidates,recordingTitle} from './downloader.mjs';
+import {recordingKey,importArtistMatches} from './request.mjs';
 
 export const MAX_ANIMATED_BYTES=8*1024*1024;
 export function videoCandidates(entries,track){
@@ -55,4 +56,27 @@ export async function prepareCoverAnimation(track,{downloader,signal,read=public
   return {bytes,source,kind};
  }finally{rmSync(folder,{recursive:true,force:true})}
 }
-export async function prepareAnimatedArtwork(track,options={}){try{return await prepareMusicVideoArtwork(track,options)}catch(error){console.log('Music video download failed: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'));throw error}}
+// Verified against the host's own artist-upload anniversary article. No guessed mirrors or fan edits.
+export const VERIFIED_MUSIC_VIDEOS=Object.freeze([{artist:'YOASOBI',title:'アイドル',url:'https://www.nicovideo.jp/watch/sm42070239',id:'sm42070239',uploaderId:'86488427',provenance:'https://originalnews.nico/458123'}]);
+export function verifiedMusicVideo(track){return VERIFIED_MUSIC_VIDEOS.find(item=>importArtistMatches(track.artist,item.artist)&&recordingKey(recordingTitle(track.title))===recordingKey(item.title))}
+export function verifiedVideoMetadata(meta,source){const key=recordingKey(recordingTitle(meta.title));return meta.id===source.id&&String(meta.uploader_id)===source.uploaderId&&meta.availability==='public'&&!meta.is_live&&!meta.was_live&&Number(meta.duration)>=53&&Number(meta.duration)<=1800&&[recordingKey(source.title),recordingKey(source.artist)+recordingKey(source.title)].includes(key)}
+async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
+ const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
+ try{
+  const options={signal,timeout:240000,env:environment(downloader)};
+  // Native HLS is required here: direct remote ffmpeg sections produced invalid NAL units in a real test.
+  // yt-dlp fetches and handles the source's ordinary public, non-DRM HLS rendition; no login/cookies.
+  await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--no-playlist','--downloader','native','--downloader','dash,m3u8:native','--concurrent-fragments','4','--no-progress','--quiet','--max-filesize','60M','--match-filters','!is_live & duration >= 53 & duration <= 1800','-f','bestvideo[height<=720]/best[height<=720]','--write-info-json','--paths',folder,'--output','source.%(ext)s','--',source.url],{...options,cwd:folder});
+  const metadataFile=readdirSync(folder).find(name=>/^source\.info\.json$/.test(name));if(!metadataFile)throw Error('Verified video metadata missing');const meta=JSON.parse(readFileSync(join(folder,metadataFile),'utf8'));if(!verifiedVideoMetadata(meta,source))throw Error('Video uploader or title did not match the verified source');
+  const file=readdirSync(folder).find(name=>/^source\.(mp4|webm|mkv)$/.test(name));if(!file)throw Error('Verified video source unavailable');const input=realpathSync(join(folder,file));if(!input.startsWith(realpathSync(folder)+sep)||!lstatSync(input).isFile()||lstatSync(join(folder,file)).isSymbolicLink()||lstatSync(input).size>60*1024*1024)throw Error('Video source too large');
+  const output=join(folder,'cover.mp4');await downloader.execute(downloader.tools.ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-ss','45','-i',input,'-t','8','-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-vf','scale=720:960:force_original_aspect_ratio=increase,crop=720:960,setsar=1,fps=24','-c:v','libx264','-preset','fast','-profile:v','main','-pix_fmt','yuv420p','-crf','24','-maxrate','1800k','-bufsize','3600k','-movflags','+faststart','-fs',String(MAX_ANIMATED_BYTES),'-y',output],{...options,timeout:60000});
+  const probe=await downloader.execute(downloader.tools.ffprobe,['-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration:stream=codec_name,codec_type,width,height','-of','json',output],{...options,timeout:10000}),inspected=JSON.parse(probe.stdout),video=inspected.streams?.find(item=>item.codec_type==='video'),duration=Number(inspected.format?.duration),bytes=readFileSync(output);
+  if(!video||video.codec_name!=='h264'||video.width!==720||video.height!==960||inspected.streams.some(item=>item.codec_type==='audio')||duration<7.9||duration>8.1||!bytes.length||bytes.length>MAX_ANIMATED_BYTES)throw Error('Invalid verified music-video clip');
+  return {bytes,source:source.url,kind:'music-video',provenance:source.provenance};
+ }finally{rmSync(folder,{recursive:true,force:true})}
+}
+export async function prepareAnimatedArtwork(track,options={}){
+ let original;try{const clip=await prepareMusicVideoArtwork(track,options);if(clip)return clip}catch(error){if(options.signal?.aborted)throw error;original=error;console.log('Music video download failed: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'))}
+ const verified=verifiedMusicVideo(track);if(verified){console.log('Trying verified artist-upload music-video source');return prepareVerifiedMusicVideo(track,verified,options)}
+ if(original)throw original;return null;
+}

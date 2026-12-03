@@ -7,7 +7,7 @@ import {privateDirectory,MAX_BYTES,previewAudioURL} from './core.mjs';
 import {sourceURL} from './network.mjs';
 
 export const MAX_TRACKS=2000;
-export const YTDLP_VERSION='2026.10.26';
+export const YTDLP_VERSION='2026.11.23';
 export function tools(directory){const ffmpeg=process.env.PULSE_FFMPEG||'/usr/bin/ffmpeg';return {yt:process.env.PULSE_YTDLP||join(directory,'runtime','yt-dlp'),ffmpeg,ffprobe:join(dirname(ffmpeg),'ffprobe')}}
 export function runProcess(executable,args,{signal,timeout=120000,cwd,env}={}){
   return new Promise((resolve,reject)=>{
