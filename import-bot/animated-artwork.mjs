@@ -77,7 +77,30 @@ async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
   return {bytes,source:source.url,kind:'music-video',provenance:source.provenance};
  }finally{rmSync(folder,{recursive:true,force:true})}
 }
+
+async function prepareAppleVideoArtwork(track,{downloader,signal,read=publicRead}={}){
+ const query=new URLSearchParams({term:track.artist+' '+track.title,entity:'musicVideo',limit:'50'});
+ const response=await read('https://itunes.apple.com/search?'+query,{max:2*1024*1024,signal});
+ const items=JSON.parse(response.bytes.toString('utf8')).results||[];
+ const candidate=items.find(item=>item.kind==='music-video'&&importArtistMatches(item.artistName,track.artist)&&recordingKey(recordingTitle(item.trackName))===recordingKey(recordingTitle(track.title))&&item.previewUrl);
+ if(!candidate)return null;
+ const url=new URL(candidate.previewUrl);
+ if(url.protocol!=='https:'||!(url.hostname==='video-ssl.itunes.apple.com'||url.hostname.endsWith('.mzstatic.com')))return null;
+ const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
+ try{
+  // Apple publishes real music-video excerpts. Store only an eight-second silent loop.
+  const media=await read(url.href,{max:60*1024*1024,signal});
+  const input=join(folder,'source.m4v'),output=join(folder,'cover.mp4');
+  writeFileSync(input,media.bytes,{mode:0o600});
+  await downloader.execute(downloader.tools.ffmpeg,['-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-ss','2','-i',input,'-t','8','-map','0:v:0','-an','-sn','-dn','-map_metadata','-1','-vf','scale=720:960:force_original_aspect_ratio=increase,crop=720:960,setsar=1,fps=24','-c:v','libx264','-preset','fast','-pix_fmt','yuv420p','-crf','24','-movflags','+faststart','-fs',String(MAX_ANIMATED_BYTES),'-y',output],{signal,timeout:60000,env:environment(downloader)});
+  const bytes=readFileSync(output);
+  if(!bytes.length||bytes.length>MAX_ANIMATED_BYTES)throw Error('Invalid Apple video excerpt');
+  return {bytes,kind:'music-video',source:candidate.trackViewUrl||url.href,provenance:'https://itunes.apple.com'};
+ }finally{rmSync(folder,{recursive:true,force:true})}
+}
+
 export async function prepareAnimatedArtwork(track,options={}){
+ try{const apple=await prepareAppleVideoArtwork(track,options);if(apple)return apple}catch(error){if(options.signal?.aborted)throw error;console.log('Apple music-video excerpt unavailable')}
  let original;try{const clip=await prepareMusicVideoArtwork(track,options);if(clip)return clip}catch(error){if(options.signal?.aborted)throw error;original=error;console.log('Music video download failed: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'))}
  const known=verifiedMusicVideo(track),sources=known?[known]:[];try{sources.push(...await (options.discover||discoverOfficialMusicVideos)(track,options))}catch(error){if(options.signal?.aborted)throw error;original=original||error}
  const seen=new Set();for(const source of sources){if(seen.has(source.url))continue;seen.add(source.url);try{console.log('Trying verified artist-upload music-video source');return await prepareVerifiedMusicVideo(track,source,options)}catch(error){if(options.signal?.aborted)throw error;original=error;console.log('Verified music video unavailable: '+(error.downloadFailureCode||'VIDEO_PROCESSING_FAILED'))}}
