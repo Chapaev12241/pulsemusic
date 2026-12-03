@@ -80,3 +80,5 @@ jobs:
             ios/Pulse-unsigned.ipa
             ios/Pulse-AltStore.ipa
           retention-days: 14
+
+# iPhone releases can run independently of hosted Mac GPU tests.
