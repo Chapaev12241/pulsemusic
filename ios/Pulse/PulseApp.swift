@@ -9,7 +9,7 @@ struct PulseApp: App {
     init() { PulseTheme.registerFonts() }
     var body: some Scene {
         WindowGroup("Pulse") {
-            PulseRootView()
+            PulseLaunchView()
                 .environmentObject(store)
                 #if os(macOS)
                 .background(PulseTouchBarHost(store: store).frame(width: 0, height: 0))
@@ -20,7 +20,6 @@ struct PulseApp: App {
                 .preferredColorScheme(.dark)
                 .tint(PulseTheme.accent)
                 .font(PulseTheme.body(15))
-                .task { await store.start() }
                 .onChange(of: phase) { _, value in
                     if value == .active { Task { await store.refresh() } }
                 }

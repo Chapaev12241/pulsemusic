@@ -261,7 +261,8 @@ final class PulseStore: ObservableObject {
     private func configureSocial() { devices.configure(token: user == nil ? "" : token, owner: user?.id ?? ""); ai.configure(owner: user?.id ?? "guest"); social.configure(token: token, userID: user?.id ?? ""); djLibrary.configure(owner: user?.id ?? "guest") }
     func playWave() {
         let liked = Set(state.liked)
-        let artists = Set(tracks.filter { liked.contains($0.id) }.map(\.artist))
+        let seeds = UserDefaults.standard.stringArray(forKey: "pulse_seed_artists_" + (user?.id ?? "")) ?? []
+        let artists = Set(tracks.filter { liked.contains($0.id) }.map(\.artist)).union(seeds)
         let recent = Set(state.history.prefix(20).map(\.id))
         let shuffled = tracks.shuffled()
         let familiar = shuffled.filter { artists.contains($0.artist) && !recent.contains($0.id) }
