@@ -148,6 +148,9 @@ final class PulseStore: ObservableObject {
         watchBridge.start()
         #endif
         if !started { started = true; await restore() }
+    }
+    // Initial restoration must complete independently of the perpetual sync loop.
+    func pollUpdates() async {
         while !Task.isCancelled {
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
             await refresh()

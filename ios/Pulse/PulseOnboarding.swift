@@ -46,6 +46,7 @@ struct PulseLaunchView: View {
             intro = false
             await restore
             loaded = true
+            await store.pollUpdates()
         }
     }
     private var artistSelection: some View {
