@@ -172,12 +172,14 @@ final class PulseStore: ObservableObject {
         configureSocial()
         await refresh()
     }
-    func signIn(email: String, password: String, name: String, register: Bool) async -> Bool {
+    func signIn(email: String, password: String, name: String, register: Bool, challengeId: String? = nil, code: String = "") async -> Bool {
         guard !authenticating else { return false }
         authenticating = true
         defer { authenticating = false }
         do {
-            let session: PulseSession = try await PulseAPI.request(register ? "api/auth/register" : "api/auth/login", method: "POST", body: PulseAPI.json(["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password, "name": name]))
+            let route = challengeId == nil ? (register ? "api/auth/register" : "api/auth/login") : "api/auth/code/verify"
+            let credentials = challengeId.map { ["challengeId": $0, "code": code] } ?? ["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password, "name": name]
+            let session: PulseSession = try await PulseAPI.request(route, method: "POST", body: PulseAPI.json(credentials))
             await keychainCleanup?.value
             try await Task.detached(priority: .userInitiated) { try PulseKeychain.save(session.token) }.value
             clearSession(deleteKeychain: false)
