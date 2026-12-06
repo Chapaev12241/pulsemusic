@@ -6,6 +6,7 @@ struct PulseSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
     @State private var advancedEQ = false
     @State private var cloudDetails = false
+    @AppStorage("pulse_shake_enabled") private var shakeEnabled = true
     @AppStorage("pulse_haptics") private var haptics = true
     @AppStorage("pulse_reduce_motion") private var reducedMotion = false
     @AppStorage("pulse_glass_enabled") private var glass = true
@@ -57,6 +58,8 @@ struct PulseSettingsView: View {
                     Toggle("Меньше анимаций", isOn: $reducedMotion)
                     #if os(iOS)
                     Toggle("Тактильный отклик", isOn: $haptics)
+                    Toggle("Смена подборки встряхиванием", isOn: $shakeEnabled)
+                    Text("Два встряхивания, только когда Pulse открыт.").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
                     #endif
                     if systemReducedMotion { Text("Уменьшение движения включено — анимации интерфейса ограничены.").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted) }
                     HStack { Image(systemName: "speaker.wave.2"); Slider(value: $store.volume, in: 0...1); Text("\(Int(store.volume * 100))%").font(PulseTheme.body(12).monospacedDigit()).frame(width: 36) }
@@ -75,6 +78,7 @@ struct PulseSettingsView: View {
                     Button("Обновить сейчас") { Task { await store.refresh() } }.disabled(store.syncing)
                     if !store.uploadStatus.isEmpty { Text(store.uploadStatus).font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted) }
                 }.padding(22).pulseGlass(cornerRadius: 22)
+                PulseCacheSettings()
                 if store.signedIn { Button("Выйти из аккаунта", role: .destructive) { Task { await store.logout() } }.disabled(store.uploading).padding(.horizontal, 5) }
             }.font(PulseTheme.body(14)).padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
         }.background(PulseAmbientBackground())
@@ -104,5 +108,32 @@ private struct PulseEQStatusView: View {
     var body: some View {
         Label(!equalizer.config.enabled ? "Эквалайзер выключен" : neutral ? "Нейтральный баланс · без коррекции" : playback.equalizerActive ? "Эквалайзер обрабатывает звук" : "Готов к воспроизведению", systemImage: playback.equalizerActive ? "waveform" : "slider.horizontal.3")
             .font(PulseTheme.body(12)).foregroundStyle(playback.equalizerActive ? PulseTheme.accent : PulseTheme.muted)
+    }
+}
+
+
+private struct PulseCacheSettings: View {
+    @State private var cleaning = false
+    @State private var finished = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Кэш обложек", systemImage: "internaldrive")
+            Button {
+                cleaning = true; finished = false
+                Task {
+                    await PulseMotionCache.shared.clear()
+                    URLCache.shared.removeAllCachedResponses()
+                    withAnimation(.easeInOut(duration: 0.3)) { cleaning = false; finished = true }
+                }
+            } label: {
+                HStack {
+                    if cleaning { ProgressView() }
+                    else { Image(systemName: finished ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath").contentTransition(.symbolEffect(.replace)) }
+                    Text(cleaning ? "Очистка…" : finished ? "Кэш очищен" : "Очистить кэш видеообложек")
+                }
+            }.disabled(cleaning)
+            Text("Видео загрузятся заново при следующем открытии плеера.")
+                .font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
+        }.padding(22).pulseGlass(cornerRadius: 22)
     }
 }

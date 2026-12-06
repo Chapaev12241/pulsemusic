@@ -11,13 +11,31 @@ import AppKit
 // the in-app loop and the system's local-file-only animated artwork API.
 actor PulseMotionCache {
     static let shared = PulseMotionCache()
+    private var clearing = false
     private var pending: [URL: Task<URL?, Never>] = [:]
     private let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("PulseMotion", isDirectory: true)
+    func clear() async {
+        guard !clearing else { return }
+        clearing = true
+        defer { clearing = false }
+        // Drain downloads before removing files so late completions cannot refill the cache.
+        let tasks = Array(pending.values)
+        tasks.forEach { $0.cancel() }
+        for task in tasks { _ = await task.value }
+        pending.removeAll()
+        try? FileManager.default.removeItem(at: folder)
+    }
     func file(_ remote: URL) async -> URL? {
+        guard !clearing else { return nil }
         guard remote.scheme == "https", remote.host == "pulse-vibe-music.desyatnichenkoiosyf2.chatgpt.site" else { return nil }
         let name = SHA256.hash(data: Data(remote.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
         let local = folder.appendingPathComponent(name + ".mp4")
-        if FileManager.default.fileExists(atPath: local.path) { return local }
+        if FileManager.default.fileExists(atPath: local.path) {
+            let asset = AVURLAsset(url: local)
+            if let duration = try? await asset.load(.duration), duration.seconds > 0,
+               let video = try? await asset.loadTracks(withMediaType: .video), !video.isEmpty { return local }
+            try? FileManager.default.removeItem(at: local)
+        }
         if let task = pending[remote] { return await task.value }
         let folder = folder
         let task = Task<URL?, Never> {
@@ -50,7 +68,14 @@ actor PulseMotionCache {
                 }
                 let cached = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
                 let count = cached.filter { !$0.hasSuffix(".partial.mp4") }.count
-                guard count < 24 else { return nil }
+                if count >= 24 {
+                    // A full cache must evict old media instead of rejecting every new video.
+                    let oldest = files.filter { !$0.lastPathComponent.hasSuffix(".partial.mp4") }.sorted {
+                        ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) <
+                        ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+                    }
+                    for file in oldest.prefix(count - 23) { try? FileManager.default.removeItem(at: file) }
+                }
                 try FileManager.default.moveItem(at: staged, to: local)
                 return local
             } catch { return nil }

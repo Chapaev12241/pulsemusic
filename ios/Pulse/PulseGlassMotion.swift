@@ -116,14 +116,21 @@ final class PulseShakeDetector: ObservableObject {
             }
         }
     }
-    func stop() { manager.stopAccelerometerUpdates() }
+    func stop() { manager.stopAccelerometerUpdates(); firstImpulse = nil; armed = true }
     deinit { manager.stopAccelerometerUpdates() }
 }
 struct PulseShakeModifier: ViewModifier {
     @StateObject private var detector = PulseShakeDetector()
     let action: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("pulse_shake_enabled") private var enabled = true
     func body(content: Content) -> some View {
-        content.task { detector.onShake = action; detector.start() }.onDisappear { detector.stop() }
+        content.task(id: enabled && phase == .active) {
+            detector.stop()
+            guard enabled && phase == .active else { return }
+            detector.onShake = action
+            detector.start()
+        }.onDisappear { detector.stop() }
     }
 }
 extension View { func pulseShakeAction(_ action: @escaping () -> Void) -> some View { modifier(PulseShakeModifier(action: action)) } }
@@ -135,7 +142,7 @@ private struct PulseShakeTransition: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(active && !reducedMotion ? 0.965 : 1)
+            .scaleEffect(active && !reducedMotion ? 0.99 : 1)
             .blur(radius: active && !reducedMotion ? 2 : 0)
             .overlay {
                 PulseShakeRipple(active: active, reducedMotion: reducedMotion)
@@ -144,7 +151,7 @@ private struct PulseShakeTransition: ViewModifier {
                 guard trigger > 0 else { return }
                 // Cancellation keeps repeated shakes from leaving the interface transformed.
                 withAnimation(.easeOut(duration: 0.16)) { active = true }
-                do { try await Task.sleep(for: .milliseconds(220)) }
+                do { try await Task.sleep(for: .milliseconds(600)) }
                 catch { active = false; return }
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { active = false }
             }
@@ -155,16 +162,23 @@ private struct PulseShakeRipple: View {
     let active: Bool
     let reducedMotion: Bool
     var body: some View {
-        ZStack {
-            Circle().stroke(Color.purple.opacity(0.7), lineWidth: 3)
-                .frame(width: 210, height: 210)
-            Circle().stroke(PulseTheme.accent.opacity(0.5), lineWidth: 2)
-                .frame(width: 280, height: 280)
-            Image(systemName: "shuffle")
-                .font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
+        GeometryReader { geometry in
+            ZStack {
+                Ellipse().fill(Color.purple.opacity(0.7))
+                    .frame(width: geometry.size.width * 1.5, height: geometry.size.height * 0.6)
+                    .offset(x: active ? 80 : -140, y: active ? -160 : 300)
+                Ellipse().fill(PulseTheme.accent.opacity(0.7))
+                    .frame(width: geometry.size.width * 1.6, height: geometry.size.height * 0.55)
+                    .offset(x: active ? -100 : 150, y: active ? 220 : -240)
+                Ellipse().fill(Color.blue.opacity(0.6))
+                    .frame(width: geometry.size.width, height: geometry.size.height * 0.6)
+                    .offset(y: active ? 0 : 350)
+            }
+            .blur(radius: 55)
+            .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .scaleEffect(reducedMotion ? 1 : active ? 1.15 : 0.65)
-        .opacity(active ? 1 : 0)
+        .ignoresSafeArea()
+        .opacity(active ? 0.85 : 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
