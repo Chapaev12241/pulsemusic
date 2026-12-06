@@ -90,7 +90,7 @@ struct PulseLoginView: View {
                 }
                 Label("Общая медиатека на iPhone, Mac и Windows", systemImage: "cloud").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
             }.padding(.horizontal, 28).padding(.vertical, 32).frame(maxWidth: 460).frame(maxWidth: .infinity)
-        }.background(PulseAmbientBackground())
+        }.background(PulseLoginBackdrop())
         .animation(reducedMotion ? nil : .easeInOut(duration: 0.2), value: register)
         .onChange(of: register) { _, _ in formError = nil }
     }
@@ -109,5 +109,29 @@ struct PulseLoginView: View {
             Text(title).font(PulseTheme.body(12, weight: .medium)).foregroundStyle(PulseTheme.muted)
             content().font(PulseTheme.body(16)).padding(.horizontal, 16).frame(minHeight: 54).background(PulseTheme.panel, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(PulseTheme.line))
         }
+    }
+}
+
+private struct PulseLoginBackdrop: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @AppStorage("pulse_reduce_motion") private var appReducedMotion = false
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: phase != .active || reducedMotion || appReducedMotion)) { timeline in
+            let time = reducedMotion || appReducedMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.22
+            GeometryReader { geometry in
+                ZStack {
+                    Color.black
+                    Ellipse().fill(Color.purple.opacity(0.5))
+                        .frame(width: geometry.size.width * 1.3, height: 420)
+                        .offset(x: sin(time) * 90, y: -200 + cos(time) * 100)
+                    Ellipse().fill(PulseTheme.accent.opacity(0.3))
+                        .frame(width: geometry.size.width * 1.2, height: 420)
+                        .offset(x: cos(time) * 80, y: 200 + sin(time) * 100)
+                }.blur(radius: 70)
+                    .overlay(Color.black.opacity(0.25))
+                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+            }
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
