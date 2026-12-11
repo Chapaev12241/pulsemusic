@@ -20,7 +20,16 @@ jobs:
         with:
           node-version: '24'
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl --fail --location --retry 2 --max-time 120 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip --output "$RUNNER_TEMP/xcodegen.zip"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-package"
+          binary=$(find "$RUNNER_TEMP/xcodegen-package" -type f -name xcodegen | head -n 1)
+          test -n "$binary"
+          chmod +x "$binary"
+          mkdir -p "$RUNNER_TEMP/pulse-bin"
+          cp "$binary" "$RUNNER_TEMP/pulse-bin/xcodegen"
+          echo "$RUNNER_TEMP/pulse-bin" >> "$GITHUB_PATH"
       - name: Generate icons
         run: node scripts/prepare-ios-icons.mjs
       - name: Check rounded Mac icons
