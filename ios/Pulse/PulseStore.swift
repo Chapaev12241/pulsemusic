@@ -6,7 +6,8 @@ import Combine
 @MainActor
 final class PulseStore: ObservableObject {
     @Published var user: PulseUser?
-    @Published var tracks: [PulseTrack] = []
+    @Published var tracks: [PulseTrack] = [] { didSet { trackIndex = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) } }
+    private var trackIndex: [String: PulseTrack] = [:]
     @Published var ownedIDs = Set<String>()
     @Published var state = PulseLibraryState()
     @Published var error: String?
@@ -94,11 +95,11 @@ final class PulseStore: ObservableObject {
         trackPreviewSession = nil; session.interrupt()
     }
     private let player = NativePlayer()
-    var currentTrack: PulseTrack? { tracks.first { $0.id == currentID } }
+    var currentTrack: PulseTrack? { trackIndex[currentID] }
     var signedIn: Bool { user != nil }
     func adjacentTrack(_ direction: Int) -> PulseTrack? {
         guard let id = player.adjacentID(direction) else { return nil }
-        return tracks.first { $0.id == id }
+        return trackIndex[id]
     }
 
     init(loadSession: @escaping () async -> String = {
@@ -243,15 +244,24 @@ final class PulseStore: ObservableObject {
                     user = identity.user
                 }
             }
-            let merged = PulseLibrary.merge(publicTracks: publicTracks, ownedTracks: ownedTracks, offlineTracks: downloads.offlineTracks)
-            if tracks != merged { tracks = merged }
+            let publicSnapshot = publicTracks, ownedSnapshot = ownedTracks, offlineSnapshot = downloads.offlineTracks
+            let merged = await Task.detached(priority: .utility) {
+                PulseLibrary.merge(publicTracks: publicSnapshot, ownedTracks: ownedSnapshot, offlineTracks: offlineSnapshot)
+            }.value
+            guard stamp == generation else { return }
+            let libraryChanged = tracks != merged
+            if libraryChanged { tracks = merged }
             if autoDownloadLiked { downloadLikedTracks() }
             lastSync = Date()
             configureSocial()
             Task { await self.social.refresh() }
             if !currentID.isEmpty {
                 if currentTrack == nil { player.command(["action": "stop"]) }
-                else { player.command(["action": "update", "token": token, "tracks": tracks.map(\.nativeValue)]) }
+                else if libraryChanged {
+                    let queued = Set(player.queueIDs)
+                    let updates = tracks.filter { queued.contains($0.id) }.map(\.nativeValue)
+                    player.command(["action": "update", "token": token, "tracks": updates])
+                }
             }
         } catch {
             guard stamp == generation else { return }

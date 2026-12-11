@@ -11,7 +11,7 @@ const channelCache=new Map(),catalogCache=new Map();let musicBrainzAt=0;
 export function musicVideoTitle(value){return recordingTitle(String(value||'').replace(/[／|｜]\s*(?:TVアニメ|anime|TV animation).*$/iu,'').replace(/_MV$/i,' (MV)'))}
 export function exactVideoTitle(value,track){const title=recordingKey(musicVideoTitle(value)),wanted=recordingKey(musicVideoTitle(track.title)),artist=recordingKey(track.artist);return !!wanted&&[wanted,artist+wanted,wanted+artist].includes(title)}
 export function isMusicVideoTitle(value){return !/\b(?:live|concert|cover|reaction|teaser|trailer|shorts?|behind the scenes|lyrics?|visuali[sz]er|audio)\b|歌ってみた|踊ってみた|弾いてみた|歌枠|演奏してみた|\bMMD\b|концерт|кавер|реакция|тизер|текст песни/iu.test(value||'')}
-export function officialVideoProfiles(artist,relations,provenance){const found=[];for(const relation of relations||[]){if(relation.ended||!['video channel','youtube','free streaming','streaming'].includes(relation.type))continue;let url;try{url=new URL(relation.url?.resource)}catch{continue}if(url.protocol!=='https:'||url.username||url.password||url.port)continue;const nico=url.hostname==='www.nicovideo.jp'&&url.pathname.match(/^\/user\/(\d+)\/?$/);if(nico)found.push({artist,provider:'niconico',uploaderId:nico[1],profile:'https://www.nicovideo.jp/user/'+nico[1],provenance});else if(url.hostname==='vimeo.com'&&/^\/[A-Za-z][A-Za-z0-9_-]*\/?$/.test(url.pathname))found.push({artist,provider:'vimeo',profile:url.origin+url.pathname.replace(/\/$/,''),provenance})}return found}
+export function officialVideoProfiles(artist,relations,provenance){const found=[];for(const relation of relations||[]){if(relation.ended||!['video channel','youtube','free streaming','streaming','social network'].includes(relation.type))continue;let url;try{url=new URL(relation.url?.resource)}catch{continue}if(url.protocol!=='https:'||url.username||url.password||url.port)continue;const nico=url.hostname==='www.nicovideo.jp'&&url.pathname.match(/^\/user\/(\d+)\/?$/);if(nico)found.push({artist,provider:'niconico',uploaderId:nico[1],profile:'https://www.nicovideo.jp/user/'+nico[1],provenance});else if(url.hostname==='vimeo.com'&&/^\/[A-Za-z][A-Za-z0-9_-]*\/?$/.test(url.pathname))found.push({artist,provider:'vimeo',profile:url.origin+url.pathname.replace(/\/$/,''),provenance});else if(['vk.com','www.vk.com'].includes(url.hostname)&&/^\/(?:[A-Za-z][A-Za-z0-9_.-]*|public\d+|club\d+)\/?$/.test(url.pathname))found.push({artist,provider:'vk',profile:'https://vk.com'+url.pathname.replace(/\/$/,''),provenance});else if(url.hostname==='rutube.ru'&&/^\/channel\/\d+\/?$/.test(url.pathname))found.push({artist,provider:'rutube',profile:url.origin+url.pathname.replace(/\/$/,''),provenance})}return found}
 // Public metadata services can briefly return 503. Retry before consuming a clip job attempt.
 async function readJSON(url,read,signal,options={}){
  for(let attempt=0;attempt<3;attempt++){
@@ -40,6 +40,16 @@ export async function discoverOfficialMusicVideos(track,{downloader,signal,read=
    results.push(...nicoArtistCandidates(await task,track,channel).slice(0,2));
   }else if(channel.provider==='vimeo'){
    const env={PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',http_proxy:downloader.proxy,https_proxy:downloader.proxy};const response=await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--flat-playlist','--skip-download','--dump-single-json','--','vimeosearch8:'+track.artist+' '+track.title],{signal,timeout:45000,env});const data=JSON.parse(response.stdout);for(const candidate of data.entries||[]){if(!/^\d+$/.test(String(candidate.id))||!isMusicVideoTitle(candidate.title)||!exactVideoTitle(candidate.title,track))continue;const profile=String(candidate.uploader_url||'').replace(/\/$/,'');if(profile!==channel.profile)continue;results.push({...channel,id:String(candidate.id),title:track.title,url:'https://vimeo.com/'+candidate.id})}
+  }else if(['vk','rutube'].includes(channel.provider)){
+   const env={PATH:process.env.PATH||'/usr/local/bin:/usr/bin:/bin',LANG:'en_US.UTF-8',http_proxy:downloader.proxy,https_proxy:downloader.proxy};
+   const channelURL=channel.provider==='rutube'?channel.profile+'/videos/':channel.profile.replace('https://vk.com/','https://vk.com/video/@');
+   const response=await downloader.execute(downloader.tools.yt,[...downloader.arguments(),'--flat-playlist','--skip-download','--playlist-end','100','--dump-single-json','--',channelURL],{signal,timeout:45000,env});
+   for(const candidate of JSON.parse(response.stdout).entries||[]){
+    if(!isMusicVideoTitle(candidate.title)||!exactVideoTitle(candidate.title,track))continue;
+    const id=String(candidate.id||''),url=String(candidate.webpage_url||candidate.url||'');
+    const valid=channel.provider==='rutube'?/^https:\/\/rutube\.ru\/video\/[a-f0-9]+\/?$/.test(url):/^https:\/\/(?:www\.)?vk\.com\/video-?\d+_\d+$/.test(url);
+    if(valid)results.push({...channel,id,title:track.title,url});
+   }
   }}catch(error){if(signal?.aborted)throw error;console.log('Verified '+channel.provider+' channel unavailable')}
  }
  return results.slice(0,3);

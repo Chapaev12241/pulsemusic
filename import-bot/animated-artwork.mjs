@@ -60,7 +60,7 @@ export async function prepareCoverAnimation(track,{downloader,signal,read=public
 // Verified against the host's own artist-upload anniversary article. No guessed mirrors or fan edits.
 export const VERIFIED_MUSIC_VIDEOS=Object.freeze([{artist:'YOASOBI',title:'アイドル',url:'https://www.nicovideo.jp/watch/sm42070239',id:'sm42070239',uploaderId:'86488427',provenance:'https://originalnews.nico/458123'}]);
 export function verifiedMusicVideo(track){return VERIFIED_MUSIC_VIDEOS.find(item=>importArtistMatches(track.artist,item.artist)&&recordingKey(recordingTitle(track.title))===recordingKey(item.title))}
-export function verifiedVideoMetadata(meta,source){const key=recordingKey(musicVideoTitle(meta.title)),author=source.provider==='vimeo'?String(meta.uploader_url||'').replace(/\/$/,'')===source.profile:String(meta.uploader_id)===source.uploaderId;return String(meta.id)===source.id&&author&&(meta.availability==='public'||source.provider==='vimeo'&&meta.availability==null)&&!meta.is_live&&!meta.was_live&&Number(meta.duration)>=53&&Number(meta.duration)<=1800&&[recordingKey(source.title),recordingKey(source.artist)+recordingKey(source.title)].includes(key)}
+export function verifiedVideoMetadata(meta,source){const key=recordingKey(musicVideoTitle(meta.title)),author=['vimeo','vk','rutube'].includes(source.provider)?String(meta.uploader_url||'').replace(/\/$/,'')===source.profile:String(meta.uploader_id)===source.uploaderId;return String(meta.id)===source.id&&author&&(meta.availability==='public'||['vimeo','vk','rutube'].includes(source.provider)&&meta.availability==null)&&!meta.is_live&&!meta.was_live&&Number(meta.duration)>=53&&Number(meta.duration)<=1800&&[recordingKey(source.title),recordingKey(source.artist)+recordingKey(source.title)].includes(key)}
 async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
  const folder=privateDirectory(join(downloader.directory,'animated',crypto.randomUUID()));
  try{
@@ -81,16 +81,17 @@ async function prepareVerifiedMusicVideo(track,source,{downloader,signal}){
 const appleVideoCatalogs=new Map();
 async function prepareAppleVideoArtwork(track,{downloader,signal,read=publicRead}={}){
  // Search the full artist video catalog: combined title queries often omit exact matches.
- const key=recordingKey(track.artist);
- let items=appleVideoCatalogs.get(key);
- if(!items){
-  const query=new URLSearchParams({term:track.artist,entity:'musicVideo',limit:'200'});
-  const response=await read('https://itunes.apple.com/search?'+query,{max:2*1024*1024,signal});
-  items=JSON.parse(response.bytes.toString('utf8')).results||[];
-  if(appleVideoCatalogs.size>=128)appleVideoCatalogs.clear();
-  appleVideoCatalogs.set(key,items);
+ let candidate;
+ // Regional music-video catalogs differ; try exact recordings in each market.
+ for(const country of ['us','jp','kr','ru','gb']){
+  const key=recordingKey(track.artist)+':'+country;
+  let items=appleVideoCatalogs.get(key);
+  if(!items){
+   try{const query=new URLSearchParams({term:track.artist,entity:'musicVideo',limit:'200',country});const response=await read('https://itunes.apple.com/search?'+query,{max:2*1024*1024,signal});items=JSON.parse(response.bytes.toString('utf8')).results||[];if(appleVideoCatalogs.size>=256)appleVideoCatalogs.clear();appleVideoCatalogs.set(key,items)}catch(error){if(signal?.aborted)throw error;continue}
+  }
+  candidate=items.find(item=>item.kind==='music-video'&&importArtistMatches(item.artistName,track.artist)&&recordingKey(recordingTitle(item.trackName))===recordingKey(recordingTitle(track.title))&&item.previewUrl);
+  if(candidate)break;
  }
- const candidate=items.find(item=>item.kind==='music-video'&&importArtistMatches(item.artistName,track.artist)&&recordingKey(recordingTitle(item.trackName))===recordingKey(recordingTitle(track.title))&&item.previewUrl);
  if(!candidate)return null;
  const url=new URL(candidate.previewUrl);
  if(url.protocol!=='https:'||!(url.hostname==='video-ssl.itunes.apple.com'||url.hostname.endsWith('.mzstatic.com')))return null;

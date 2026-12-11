@@ -91,7 +91,10 @@ actor PulseMotionCache {
 final class PulseMotionPlayback: ObservableObject {
     @Published private(set) var player: AVQueuePlayer?
     private var looper: AVPlayerLooper?
+    private var loadedPath: String?
     func load(_ remote: URL?) async {
+        // Metadata refreshes and foreground transitions must not tear down the same video.
+        if let remote, loadedPath == remote.path, player != nil { return }
         stop()
         guard let remote, let file = await PulseMotionCache.shared.file(remote), !Task.isCancelled else { return }
         let player = AVQueuePlayer(); player.isMuted = true
@@ -101,11 +104,18 @@ final class PulseMotionPlayback: ObservableObject {
         #if os(iOS)
         player.audiovisualBackgroundPlaybackPolicy = .pauses
         #endif
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: file))
+        let asset = AVURLAsset(url: file)
+        guard let video = try? await asset.loadTracks(withMediaType: .video).first,
+              let range = try? await video.load(.timeRange), !Task.isCancelled else { return }
+        // Loop only the video sample range, excluding a possible empty MP4 tail.
+        let duration = CMTimeSubtract(range.duration, CMTime(seconds: 1.0 / 24, preferredTimescale: 600))
+        guard duration.seconds > 0 else { return }
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: CMTimeRange(start: range.start, duration: duration))
+        loadedPath = remote.path
         self.player = player
     }
     func setPlaying(_ value: Bool) { if value { player?.play() } else { player?.pause() } }
-    func stop() { player?.pause(); looper?.disableLooping(); player?.removeAllItems(); player = nil; looper = nil }
+    func stop() { player?.pause(); looper?.disableLooping(); player?.removeAllItems(); player = nil; looper = nil; loadedPath = nil }
 }
 
 struct PulseMotionBackground: View {
@@ -140,11 +150,13 @@ struct PulseMotionBackground: View {
             }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-        .task(id: enabled ? videoURL : nil) {
-            ready = false
-            await motion.load(enabled ? videoURL : nil)
+        .task(id: enabled ? track?.id : nil) {
+            guard enabled else { motion.setPlaying(false); return }
+            if motion.player == nil { ready = false }
+            await motion.load(videoURL)
             motion.setPlaying(enabled && !paused)
         }
+        .onChange(of: track?.id) { _, _ in ready = false }
         .onChange(of: paused) { _, value in motion.setPlaying(enabled && !value) }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
         .onDisappear { ready = false; motion.stop() }
@@ -181,7 +193,7 @@ private struct PulseMotionSurface: UIViewRepresentable {
     }
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.onReady = onReady
-        (view.layer as? AVPlayerLayer)?.player = player
+        if let layer = view.layer as? AVPlayerLayer, layer.player !== player { layer.player = player }
     }
     static func dismantleUIView(_ view: UIView, coordinator: PulseMotionSurfaceObserver) { coordinator.stop(); (view.layer as? AVPlayerLayer)?.player = nil }
 }
@@ -196,7 +208,7 @@ private struct PulseMotionSurface: NSViewRepresentable {
         context.coordinator.watch(layer)
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { context.coordinator.onReady = onReady; (view.layer as? AVPlayerLayer)?.player = player }
+    func updateNSView(_ view: NSView, context: Context) { context.coordinator.onReady = onReady; if let layer = view.layer as? AVPlayerLayer, layer.player !== player { layer.player = player } }
     static func dismantleNSView(_ view: NSView, coordinator: PulseMotionSurfaceObserver) { coordinator.stop(); (view.layer as? AVPlayerLayer)?.player = nil }
 }
 #endif
