@@ -34,6 +34,7 @@ struct PulseArtistPortrait: View {
     let artist: String
     let tracks: [PulseTrack]
     var size: CGFloat = 148
+    var circular = true
     @State private var portrait: CGImage?
     private var artworkTracks: [PulseTrack] {
         var seen = Set<String>()
@@ -57,8 +58,8 @@ struct PulseArtistPortrait: View {
                 Image(systemName: "music.mic").font(.system(size: size * 0.3, weight: .light)).foregroundStyle(PulseTheme.muted)
             }
         }
-        .frame(width: size, height: size).clipShape(Circle())
-        .overlay(Circle().strokeBorder(PulseTheme.line))
+        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: circular ? size / 2 : 0))
+        .overlay(RoundedRectangle(cornerRadius: circular ? size / 2 : 0).strokeBorder(PulseTheme.line))
         .task(id: PulseSearch.key(artist)) {
             portrait = nil
             // Empty title requests artist artwork through the existing cache and lookup endpoint.
@@ -117,6 +118,22 @@ struct PulseArtistPage: View {
     let artist: String
     @Environment(\.dismiss) private var dismiss
     @State private var selectedAlbum: PulseArtistAlbum?
+    @State private var externalProfile: PulseArtistAudience?
+    @State private var relatedNames: [String] = []
+    private var playCounts: [String: Int] { Dictionary(store.state.history.map { ($0.id, 1) }, uniquingKeysWith: +) }
+    private var artistPlays: Int { tracks.reduce(0) { $0 + (playCounts[$1.id] ?? 0) } }
+    private var popular: [PulseTrack] { tracks.sorted { (playCounts[$0.id] ?? 0) == (playCounts[$1.id] ?? 0) ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : (playCounts[$0.id] ?? 0) > (playCounts[$1.id] ?? 0) } }
+    private var similarArtists: [String] {
+        let names = PulseArtistCatalog.names(in: store.tracks)
+        let sourceGenres = Set(tracks.flatMap { $0.genres ?? [] }.map { $0.lowercased() })
+        let sourceKey = PulseSearch.key(PulseArtistCatalog.primary(artist))
+        return names.filter { PulseSearch.key($0) != sourceKey }.compactMap { name -> (String, Int)? in
+            let external = relatedNames.contains { PulseSearch.key($0) == PulseSearch.key(name) }
+            let genres = Set(PulseArtistCatalog.tracks(for: name, in: store.tracks).flatMap { $0.genres ?? [] }.map { $0.lowercased() })
+            let score = sourceGenres.intersection(genres).count + (external ? 100 : 0)
+            return score > 0 ? (name, score) : nil
+        }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }.prefix(10).map { $0.0 }
+    }
     private var tracks: [PulseTrack] { PulseArtistCatalog.tracks(for: artist, in: store.tracks) }
     private var albums: [PulseArtistAlbum] { PulseArtistAlbum.make(tracks) }
     var body: some View {
@@ -133,6 +150,11 @@ struct PulseArtistPage: View {
                                 .background(PulseTheme.raised, in: RoundedRectangle(cornerRadius: 18))
                         }.buttonStyle(PulseTactileButton(feedback: .shuffle)).accessibilityLabel("Перемешать треки исполнителя")
                     }.disabled(tracks.isEmpty)
+                    audience
+                    if !tracks.isEmpty {
+                        Text("Популярное у тебя").font(PulseTheme.body(24, weight: .bold))
+                        PulseArtistTrackList(store: store, tracks: Array(popular.prefix(5)))
+                    }
                     if !albums.isEmpty { albumShelf }
                     HStack {
                         Text("Все треки").font(PulseTheme.body(24, weight: .bold))
@@ -143,6 +165,16 @@ struct PulseArtistPage: View {
                         ContentUnavailableView("Треки ещё не добавлены", systemImage: "music.note", description: Text("Музыка исполнителя появится здесь вместе с обновлением медиатеки."))
                     } else {
                         PulseArtistTrackList(store: store, tracks: tracks)
+                    }
+                    if !similarArtists.isEmpty {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("Похожие исполнители").font(PulseTheme.body(24, weight: .bold))
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(alignment: .top, spacing: 12) {
+                                    ForEach(similarArtists, id: \.self) { name in PulseArtistCard(store: store, artist: name, size: 160) }
+                                }
+                            }
+                        }
                     }
                 }.padding(24).frame(maxWidth: 960).frame(maxWidth: .infinity)
             }
@@ -155,6 +187,13 @@ struct PulseArtistPage: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
         .environmentObject(store).foregroundStyle(PulseTheme.text)
+        .pulseEdgeBack()
+        .task(id: artist) {
+            async let audience = PulseArtistAudience.load(artist)
+            async let related = PulseArtistPhotoCache.shared.related(artist)
+            externalProfile = await audience
+            relatedNames = await related
+        }
         .pulsePage(item: $selectedAlbum) { album in
             PulseArtistAlbumPage(store: store, artist: artist, album: album).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }
@@ -162,11 +201,32 @@ struct PulseArtistPage: View {
         .frame(minWidth: 640, idealWidth: 780, minHeight: 620, idealHeight: 780)
         #endif
     }
+    private var audience: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(artistPlays.formatted()) прослушиваний у тебя в Pulse").font(PulseTheme.body(15, weight: .semibold))
+            ForEach(["spotify", "yandex"], id: \.self) { source in
+                let metric = externalProfile?.providers.first { $0.provider == source }
+                HStack {
+                    Text(source == "spotify" ? "Spotify" : "Яндекс Музыка").font(PulseTheme.body(14, weight: .medium))
+                    Spacer()
+                    if let count = metric?.monthlyListeners {
+                        Text("\(metric?.approximate == true ? "≈" : "")\(count.formatted()) слушателей / месяц").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
+                    } else {
+                        Text("Данные недоступны").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
+                    }
+                    if let value = metric?.url, let url = URL(string: value), url.scheme == "https" {
+                        Link(destination: url) { Image(systemName: "arrow.up.right") }.accessibilityLabel("Открыть источник статистики")
+                    }
+                }
+            }
+            Text("Внешние показатели относятся к площадкам и не складываются с Pulse.").font(PulseTheme.body(11)).foregroundStyle(PulseTheme.muted)
+        }.padding(18).background(PulseTheme.panel, in: RoundedRectangle(cornerRadius: 20))
+    }
     private var hero: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomLeading) {
                 PulseTheme.panel
-                PulseArtistPortrait(artist: artist, tracks: tracks, size: min(380, max(260, geometry.size.width * 0.65)))
+                PulseArtistPortrait(artist: artist, tracks: tracks, size: max(360, geometry.size.width), circular: false)
                     .opacity(0.82).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, -20).padding(.trailing, -18)
                 LinearGradient(colors: [PulseTheme.background.opacity(0.04), PulseTheme.background.opacity(0.55), PulseTheme.background.opacity(0.96)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 12) {
@@ -290,5 +350,37 @@ actor PulseArtistPhotoCache {
             images.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
             return image
         } catch { return nil }
+    }
+}
+
+struct PulseArtistAudience: Decodable {
+    struct Provider: Decodable { let provider: String; let url: String; let monthlyListeners: Int?; let approximate: Bool? }
+    let providers: [Provider]
+    static func load(_ artist: String) async -> Self? {
+        var components = URLComponents(url: PulseAPI.base.appendingPathComponent("api/artists/profile"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "artist", value: PulseArtistCatalog.primary(artist))]
+        guard let url = components.url else { return nil }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 22))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(Self.self, from: data)
+        } catch { return nil }
+    }
+}
+
+extension PulseArtistPhotoCache {
+    func related(_ artist: String) async -> [String] {
+        var components = URLComponents(string: "https://api.deezer.com/search/artist")!
+        components.queryItems = [URLQueryItem(name: "q", value: PulseArtistCatalog.primary(artist)), URLQueryItem(name: "limit", value: "5")]
+        struct Search: Decodable { struct Artist: Decodable { let id: Int; let name: String }; let data: [Artist] }
+        guard let url = components.url else { return [] }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8))
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let found = try JSONDecoder().decode(Search.self, from: data).data.first(where: { PulseSearch.key($0.name) == PulseSearch.key(PulseArtistCatalog.primary(artist)) }),
+                  let relatedURL = URL(string: "https://api.deezer.com/artist/\(found.id)/related?limit=20") else { return [] }
+            let (related, _) = try await URLSession.shared.data(for: URLRequest(url: relatedURL, timeoutInterval: 8))
+            return try JSONDecoder().decode(Search.self, from: related).data.map(\.name)
+        } catch { return [] }
     }
 }
