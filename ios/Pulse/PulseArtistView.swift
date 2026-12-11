@@ -1,16 +1,24 @@
 import SwiftUI
+import ImageIO
 
 // Artist identities use the same normalization in search, player links and pages.
 enum PulseArtistCatalog {
+    static func primary(_ name: String) -> String {
+        // Split explicit feature credits, preserving punctuation inside real group names.
+        let cleaned = name.replacingOccurrences(of: #"(?i)\s*(?:\(?\bfeat\.?|\(?\bft\.?|\bfeaturing|\bпри участии)\s+.*$"#, with: "", options: .regularExpression)
+        let parts = [cleaned]
+        return (parts.first ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func tracks(for artist: String, in tracks: [PulseTrack]) -> [PulseTrack] {
-        let key = PulseSearch.key(artist)
+        let key = PulseSearch.key(primary(artist))
         guard !key.isEmpty else { return [] }
-        return tracks.filter { PulseSearch.key($0.artist) == key }
+        return tracks.filter { PulseSearch.key(primary($0.artist)) == key }
     }
     static func names(in tracks: [PulseTrack]) -> [String] {
         var seen = Set<String>()
         return tracks.compactMap { track -> String? in
-            let name = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = primary(track.artist)
             let key = PulseSearch.key(name)
             return !key.isEmpty && seen.insert(key).inserted ? name : nil
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -55,7 +63,9 @@ struct PulseArtistPortrait: View {
             portrait = nil
             // Empty title requests artist artwork through the existing cache and lookup endpoint.
             let lookup = PulseTrack(id: "artist-" + PulseSearch.key(artist), title: "", artist: artist, album: nil, genres: nil, artwork: nil, audio: "")
-            let image = await PulseArtworkCache.shared.image(for: lookup)
+            let photo = await PulseArtistPhotoCache.shared.image(artist)
+            var image = photo
+            if image == nil { image = await PulseArtworkCache.shared.image(for: lookup) }
             if !Task.isCancelled { portrait = image }
         }
         .accessibilityLabel(portrait == nil ? "Обложки релизов \(artist)" : "Изображение исполнителя \(artist)")
@@ -96,7 +106,7 @@ struct PulseArtistCard: View {
         .buttonStyle(PulseTactileButton()).onHover { hovered = $0 }
         .animation(reducedMotion ? nil : .easeOut(duration: 0.18), value: hovered)
         .accessibilityLabel("Исполнитель \(artist), \(PulseLibrary.trackCount(tracks.count))")
-        .sheet(isPresented: $showing) {
+        .pulsePage(isPresented: $showing) {
             PulseArtistPage(store: store, artist: artist).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }
     }
@@ -145,7 +155,7 @@ struct PulseArtistPage: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
         .environmentObject(store).foregroundStyle(PulseTheme.text)
-        .sheet(item: $selectedAlbum) { album in
+        .pulsePage(item: $selectedAlbum) { album in
             PulseArtistAlbumPage(store: store, artist: artist, album: album).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }
         #if os(macOS)
@@ -192,7 +202,7 @@ struct PulseArtistPage: View {
     }
 }
 
-private struct PulseArtistAlbum: Identifiable {
+struct PulseArtistAlbum: Identifiable {
     let id: String
     let name: String
     let tracks: [PulseTrack]
@@ -222,7 +232,7 @@ private struct PulseArtistTrackList: View {
     }
 }
 
-private struct PulseArtistAlbumPage: View {
+struct PulseArtistAlbumPage: View {
     @ObservedObject var store: PulseStore
     let artist: String
     let album: PulseArtistAlbum
@@ -251,5 +261,34 @@ private struct PulseArtistAlbumPage: View {
         #if os(macOS)
         .frame(minWidth: 600, idealWidth: 700, minHeight: 620, idealHeight: 760)
         #endif
+    }
+}
+
+
+actor PulseArtistPhotoCache {
+    static let shared = PulseArtistPhotoCache()
+    private let images = NSCache<NSString, CGImage>()
+    init() { images.totalCostLimit = 24 * 1024 * 1024 }
+    private struct Result: Decodable { let data: [Artist] }
+    private struct Artist: Decodable { let name: String; let picture_xl: String? }
+    func image(_ name: String) async -> CGImage? {
+        let primary = PulseArtistCatalog.primary(name), key = PulseSearch.key(primary)
+        if let image = images.object(forKey: key as NSString) { return image }
+        var components = URLComponents(string: "https://api.deezer.com/search/artist")!
+        components.queryItems = [URLQueryItem(name: "q", value: primary), URLQueryItem(name: "limit", value: "5")]
+        guard let url = components.url else { return nil }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 12))
+            guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1024 * 1024 else { return nil }
+            let result = try JSONDecoder().decode(Result.self, from: data)
+            guard let found = result.data.first(where: { PulseSearch.key($0.name) == key }),
+                  let value = found.picture_xl, let photoURL = URL(string: value), photoURL.scheme == "https" else { return nil }
+            let (bytes, photoResponse) = try await URLSession.shared.data(for: URLRequest(url: photoURL, timeoutInterval: 12))
+            guard (photoResponse as? HTTPURLResponse)?.statusCode == 200, bytes.count <= 8 * 1024 * 1024,
+                  let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1024] as CFDictionary) else { return nil }
+            images.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+            return image
+        } catch { return nil }
     }
 }

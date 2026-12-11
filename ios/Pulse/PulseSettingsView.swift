@@ -29,6 +29,9 @@ struct PulseSettingsView: View {
                     #endif
                     HStack { Text("Тонировка"); Slider(value: $glassTint, in: 0...1).accessibilityLabel("Тонировка стекла"); Text("\(Int(glassTint * 100))%").monospacedDigit().frame(width: 42) }.disabled(!glass)
                 }.font(PulseTheme.body(14)).padding(22).pulseGlass(cornerRadius: 22)
+                #if os(iOS)
+                PulseAppIconSettings()
+                #endif
                 VStack(alignment: .leading, spacing: 18) {
                     Toggle("Эквалайзер", isOn: Binding(get: { equalizer.config.enabled }, set: equalizer.setEnabled)).font(PulseTheme.body(16, weight: .semibold))
                     Text("Твой баланс звука на этом устройстве").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)

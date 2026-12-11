@@ -117,19 +117,31 @@ private enum PulseRecapGrain {
 
 private struct PulseRecapBackdrop: View, Equatable {
     let tone: PulseRecapTone
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("pulse_reduce_motion") private var appReduceMotion = false
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.tone == rhs.tone }
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color(white: 0.065)
-                Canvas(rendersAsynchronously: true) { context, size in
-                    context.addFilter(.blur(radius: 21))
-                    let center = CGPoint(x: size.width * 0.73, y: size.height * 0.30)
-                    let base = max(size.width, 320) * 0.48
-                    for index in 0..<4 {
-                        let radius = base + CGFloat(index) * base * 0.30
-                        let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-                        let color = index.isMultiple(of: 2) ? tone.color : tone.companion
-                        context.stroke(Path(ellipseIn: rect), with: .color(color.opacity(index == 0 ? 0.62 : 0.48)), lineWidth: 18)
+                // One lightweight canvas drives both the home banner and the recap stories.
+                TimelineView(.animation(minimumInterval: 1.0 / 24, paused: phase != .active || reduceMotion || appReduceMotion)) { timeline in
+                    let time = (reduceMotion || appReduceMotion) ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                    Canvas(rendersAsynchronously: true) { context, size in
+                        context.addFilter(.blur(radius: 24))
+                        for index in 0..<3 {
+                            let angle = time * 0.26 + Double(index) * 2.094
+                            let center = CGPoint(x: size.width * (0.5 + 0.38 * sin(angle)),
+                                                 y: size.height * (0.5 + 0.42 * cos(angle * 0.83)))
+                            let radius = max(size.width, 240) * (0.30 + 0.04 * sin(angle))
+                            let rect = CGRect(x: center.x - radius, y: center.y - radius * 0.65,
+                                              width: radius * 2, height: radius * 1.3)
+                            let color = index.isMultiple(of: 2) ? tone.color : tone.companion
+                            let opacity = 0.24 + 0.32 * (0.5 + 0.5 * sin(angle * 1.3))
+                            context.stroke(Path(ellipseIn: rect), with: .color(color.opacity(opacity)), lineWidth: 32)
+                            context.fill(Path(ellipseIn: rect.insetBy(dx: radius * 0.3, dy: radius * 0.15)), with: .color(color.opacity(opacity * 0.22)))
+                        }
                     }
                 }
                 LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.58), .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)

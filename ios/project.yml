@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '2.4.11'
-    CURRENT_PROJECT_VERSION: '30'
+    MARKETING_VERSION: '2.4.12'
+    CURRENT_PROJECT_VERSION: '31'
 packages:
   LlamaSwift:
     url: https://github.com/mattt/llama.swift
@@ -42,6 +42,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.chapaev12241.pulsemusic
         TARGETED_DEVICE_FAMILY: '1,2'
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "PulseAurora PulseWinter"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
   PulseWatch:
     type: application
     platform: watchOS

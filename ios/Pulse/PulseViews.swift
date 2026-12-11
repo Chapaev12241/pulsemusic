@@ -71,6 +71,7 @@ struct PulseRootView: View {
             }
         }
         .animation(systemReducedMotion || appReducedMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: collection)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .background {
             if collection == .home { Color(pulseHex: "#111111").ignoresSafeArea() }
             else { PulseAmbientBackground() }
@@ -278,9 +279,9 @@ struct PulseHomeView: View {
         #else
         .sheet(isPresented: $showingYearRecap) { PulseYearRecapView(store: store) }
         #endif
-        .sheet(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
-        .sheet(item: $selectedPlaylist) { PulseHomePlaylistPage(store: store, item: $0).tint(PulseTheme.accent) }
-        .sheet(item: $selectedArtist) { PulseArtistPage(store: store, artist: $0.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+        .pulsePage(item: $selectedCollection) { PulseCollectionPage(store: store, collection: $0).preferredColorScheme(.dark).tint(PulseTheme.accent) }
+        .pulsePage(item: $selectedPlaylist) { PulseHomePlaylistPage(store: store, item: $0).tint(PulseTheme.accent) }
+        .pulsePage(item: $selectedArtist) { PulseArtistPage(store: store, artist: $0.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent) }
     }
     private var filters: some View {
         HStack(spacing: 12) {

@@ -99,9 +99,30 @@ actor PulseArtworkCache {
                (response as? HTTPURLResponse)?.statusCode == 200,
                let result = try? JSONDecoder().decode(Lookup.self, from: data),
                let value = result.url, let artwork = URL(string: value), artwork.scheme == "https" {
-                return await Self.load(artwork, session: session)
+                if let image = await Self.load(artwork, session: session) { return image }
+            }
+            // Exact metadata matching avoids using an unrelated cover when the primary source has none.
+            var catalog = URLComponents(string: "https://api.deezer.com/search/track")!
+            catalog.queryItems = [URLQueryItem(name: "q", value: PulseArtistCatalog.primary(track.artist) + " " + track.title), URLQueryItem(name: "limit", value: "10")]
+            if let url = catalog.url,
+               let (bytes, response) = try? await session.data(for: URLRequest(url: url, timeoutInterval: 8)),
+               (response as? HTTPURLResponse)?.statusCode == 200, bytes.count < 1024 * 1024,
+               let result = try? JSONDecoder().decode(CoverSearch.self, from: bytes),
+               let match = result.data.first(where: {
+                   PulseSearch.key(PulseArtistCatalog.primary($0.artist.name)) == PulseSearch.key(PulseArtistCatalog.primary(track.artist)) &&
+                   PulseSearch.key($0.title_short ?? $0.title) == PulseSearch.key(track.title)
+               }), let cover = match.album.cover_xl, let url = URL(string: cover) {
+                return await Self.load(url, session: session)
             }
             return nil
+    }
+    private struct CoverSearch: Decodable {
+        struct Song: Decodable {
+            struct Artist: Decodable { let name: String }
+            struct Album: Decodable { let cover_xl: String? }
+            let title: String; let title_short: String?; let artist: Artist; let album: Album
+        }
+        let data: [Song]
     }
     private static func load(_ url: URL, session: URLSession) async -> CGImage? {
         guard url.scheme == "https",

@@ -39,3 +39,6 @@ for(const [role,subtype,size,scale] of [
 copyFileSync(source,watch+'/marketing.png');
 watchImages.push({filename:'marketing.png',idiom:'watch-marketing',size:'1024x1024',scale:'1x'});
 writeFileSync(watch+'/Contents.json',JSON.stringify({images:watchImages,info:{author:'xcode',version:1}},null,2));
+
+// The Apple build host renders alternate icons from the same geometric Pulse mark.
+execFileSync('xcrun', ['swift', 'scripts/render-alternate-icons.swift'], {stdio:'inherit'});

@@ -135,6 +135,7 @@ struct PulseExpandedPlayer: View {
     @State private var swipe = PulseSwipeMotion()
     @State private var seekFrame = CGRect.null
     @State private var selectedArtist: PulseArtistSelection?
+    @State private var selectedAlbum: PulseArtistAlbum?
     @State private var animatedReady = false
     init(store: PulseStore) { self.store = store; playback = store.playback.transport }
     var body: some View {
@@ -157,7 +158,14 @@ struct PulseExpandedPlayer: View {
                                 .shadow(color: .black.opacity(0.25), radius: 22, y: 14)
                                 .opacity(animatedReady ? 0 : 1)
                             VStack(alignment: .leading, spacing: 9) {
-                                Text(track?.title ?? "Выбери трек").font(PulseTheme.display(28)).lineLimit(2).minimumScaleFactor(0.8)
+                                Button {
+                                    guard let track, let name = track.album?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return }
+                                    let songs = PulseArtistCatalog.tracks(for: track.artist, in: store.tracks).filter { PulseSearch.key($0.album ?? "") == PulseSearch.key(name) }
+                                    selectedAlbum = PulseArtistAlbum(id: PulseSearch.key(name), name: name, tracks: songs.isEmpty ? [track] : songs)
+                                } label: {
+                                    Text(track?.title ?? "Выбери трек").font(PulseTheme.display(28)).lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.plain).disabled(track?.album?.isEmpty != false)
+                                .accessibilityLabel("Открыть альбом")
                                 if let track, !PulseSearch.key(track.artist).isEmpty {
                                     Button {
                                         guard !swipe.committing, abs(swipe.offset) < 5, track.id == store.currentTrack?.id else { return }
@@ -225,8 +233,11 @@ struct PulseExpandedPlayer: View {
         .background(PulseMotionBackground(track: store.currentTrack, paused: playback.paused, ready: $animatedReady))
         // Refresh newly processed artwork when opening the player.
         .task { await store.refresh() }
-        .sheet(item: $selectedArtist) { artist in
+        .pulsePage(item: $selectedArtist) { artist in
             PulseArtistPage(store: store, artist: artist.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
+        }
+        .pulsePage(item: $selectedAlbum) { album in
+            PulseArtistAlbumPage(store: store, artist: PulseArtistCatalog.primary(store.currentTrack?.artist ?? ""), album: album).environmentObject(store).preferredColorScheme(.dark)
         }
         #if os(macOS)
         .frame(width: 650, height: 790)
