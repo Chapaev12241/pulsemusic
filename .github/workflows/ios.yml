@@ -27,9 +27,7 @@ jobs:
           binary=$(find "$RUNNER_TEMP/xcodegen-package" -type f -name xcodegen | head -n 1)
           test -n "$binary"
           chmod +x "$binary"
-          mkdir -p "$RUNNER_TEMP/pulse-bin"
-          cp "$binary" "$RUNNER_TEMP/pulse-bin/xcodegen"
-          echo "$RUNNER_TEMP/pulse-bin" >> "$GITHUB_PATH"
+          echo "$(dirname "$binary")" >> "$GITHUB_PATH"
       - name: Generate icons
         run: node scripts/prepare-ios-icons.mjs
       - name: Check rounded Mac icons
