@@ -121,15 +121,16 @@ struct PulseArtistPage: View {
     @State private var externalProfile: PulseArtistAudience?
     @State private var relatedNames: [String] = []
     private var playCounts: [String: Int] { Dictionary(store.state.history.map { ($0.id, 1) }, uniquingKeysWith: +) }
-    private var artistPlays: Int { tracks.reduce(0) { $0 + (playCounts[$1.id] ?? 0) } }
-    private var popular: [PulseTrack] { tracks.sorted { (playCounts[$0.id] ?? 0) == (playCounts[$1.id] ?? 0) ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : (playCounts[$0.id] ?? 0) > (playCounts[$1.id] ?? 0) } }
+    private var artistPlays: Int { let counts = playCounts; return tracks.reduce(0) { $0 + (counts[$1.id] ?? 0) } }
+    private var popular: [PulseTrack] { let counts = playCounts; return tracks.sorted { (counts[$0.id] ?? 0) == (counts[$1.id] ?? 0) ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : (counts[$0.id] ?? 0) > (counts[$1.id] ?? 0) } }
     private var similarArtists: [String] {
+        let grouped = Dictionary(grouping: store.tracks, by: { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) })
         let names = PulseArtistCatalog.names(in: store.tracks)
         let sourceGenres = Set(tracks.flatMap { $0.genres ?? [] }.map { $0.lowercased() })
         let sourceKey = PulseSearch.key(PulseArtistCatalog.primary(artist))
         return names.filter { PulseSearch.key($0) != sourceKey }.compactMap { name -> (String, Int)? in
             let external = relatedNames.contains { PulseSearch.key($0) == PulseSearch.key(name) }
-            let genres = Set(PulseArtistCatalog.tracks(for: name, in: store.tracks).flatMap { $0.genres ?? [] }.map { $0.lowercased() })
+            let genres = Set((grouped[PulseSearch.key(name)] ?? []).flatMap { $0.genres ?? [] }.map { $0.lowercased() })
             let score = sourceGenres.intersection(genres).count + (external ? 100 : 0)
             return score > 0 ? (name, score) : nil
         }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }.prefix(10).map { $0.0 }
