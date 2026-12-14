@@ -317,11 +317,7 @@ final class PulseStore: ObservableObject {
         let stamp = shakeTime
         Task {
             let queue = await Task.detached(priority: .userInitiated) {
-                let first = available.randomElement()
-                var seen = Set<String>()
-                return Array(((first.map { [$0] } ?? []) + source.shuffled()).lazy.filter {
-                    $0.id != current && seen.insert($0.id).inserted
-                }.prefix(100))
+                PulseQueueOrder.shake(source, cached: available, current: current) { $0.id }
             }.value
             guard stamp == shakeTime, currentID == current, let first = queue.first, trackIndex[first.id] != nil else { return }
             play(first, within: queue)

@@ -151,3 +151,15 @@ final class PulseSeekGestureTests: XCTestCase {
         XCTAssertEqual(PulseTrackSwipe.direction(horizontal: -150, vertical: 0, start: CGPoint(x: 100, y: 120), excluding: slider), 1)
     }
 }
+
+final class PulseShakeQueueTests: XCTestCase {
+    func testRepeatedIDsAndCachedOpener() {
+        let ids = (0..<3200).map(String.init)
+        let mix = PulseQueueOrder.shake(ids + ids, cached: ["1"], current: "0") { $0 }
+        XCTAssertEqual(mix.first, "1")
+        XCTAssertEqual(mix.count, 100)
+        XCTAssertEqual(Set(mix).count, 100)
+        XCTAssertFalse(mix.contains("0"))
+        XCTAssertTrue(PulseQueueOrder.shake(["0"], cached: [], current: "0") { $0 }.isEmpty)
+    }
+}
