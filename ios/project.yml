@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '2.4.19'
-    CURRENT_PROJECT_VERSION: '38'
+    MARKETING_VERSION: '2.4.20'
+    CURRENT_PROJECT_VERSION: '39'
 packages:
   LlamaSwift:
     url: https://github.com/mattt/llama.swift
@@ -19,9 +19,12 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: LiveShared
       - path: Pulse
         excludes: [native-bridge.js, MacAssets.xcassets]
     dependencies:
+      - target: PulseLive
+        embed: true
       - target: PulseWatch
         embed: true
       - package: LlamaSwift
@@ -33,6 +36,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
         NSCameraUsageDescription: Для управления плейлистами кнопкой Camera Control Pulse включает камеру без показа изображения. Pulse не записывает и не отправляет изображение.
         CADisableMinimumFrameDurationOnPhone: true
         UIBackgroundModes: [audio]
@@ -45,6 +49,24 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "PulseAurora PulseWinter"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+  PulseLive:
+    type: app-extension
+    platform: iOS
+    sources: [LiveShared, PlaylistWidget]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chapaev12241.pulsemusic.live
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PULSE_WIDGET"
+        TARGETED_DEVICE_FAMILY: '1,2'
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/Live-Info.plist
+      properties:
+        CFBundleDisplayName: Pulse Live
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   PulseWatch:
     type: application
     platform: watchOS

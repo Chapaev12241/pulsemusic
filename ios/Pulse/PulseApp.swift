@@ -2,7 +2,11 @@ import SwiftUI
 
 @main
 struct PulseApp: App {
+    #if os(iOS)
+    @StateObject private var store = LivePlaylists.store
+    #else
     @StateObject private var store = PulseStore()
+    #endif
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
     @AppStorage("pulse_reduce_motion") private var appReducedMotion = false

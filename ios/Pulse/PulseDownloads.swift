@@ -230,7 +230,7 @@ struct PulsePlaylistCover: View {
     }
 }
 
-private enum PulsePlaylistCoverImages {
+enum PulsePlaylistCoverImages {
     static let cache: NSCache<NSString, CGImage> = {
         let value = NSCache<NSString, CGImage>(); value.countLimit = 32; value.totalCostLimit = 24 * 1024 * 1024; return value
     }()

@@ -43,6 +43,7 @@ struct PulseSettingsView: View {
                         Text("На главной и в плейлистах появится кнопка камеры. Она включает камеру без показа и записи видео. Кнопки громкости тоже могут запустить плейлист.").font(.footnote).foregroundStyle(PulseTheme.muted)
                     }.padding(20).pulseGlass()
                 }
+                LivePlaylistSettings()
                 PulseAppIconSettings()
                 #endif
                 VStack(alignment: .leading, spacing: 18) {

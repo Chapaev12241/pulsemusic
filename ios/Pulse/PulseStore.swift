@@ -211,6 +211,9 @@ final class PulseStore: ObservableObject {
         await refresh()
     }
     private func clearSession(deleteKeychain: Bool = true) {
+        #if os(iOS)
+        LivePlaylists.stop()
+        #endif
         interruptTrackPreview()
         devices.configure(token: "", owner: ""); remoteClock?.cancel(); remoteActive = false
         djLibrary.clear(); ai.configure(owner: "guest")
