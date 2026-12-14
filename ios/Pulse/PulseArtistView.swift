@@ -81,10 +81,11 @@ struct PulseArtistCard: View {
     let artist: String
     var size: CGFloat = 148
     var onOpen: (() -> Void)? = nil
+    var indexedTracks: [PulseTrack]? = nil
     @State private var showing = false
     @State private var hovered = false
     @Environment(\.pulseReducedMotion) private var reducedMotion
-    private var tracks: [PulseTrack] { PulseArtistCatalog.tracks(for: artist, in: store.tracks) }
+    private var tracks: [PulseTrack] { indexedTracks ?? PulseArtistCatalog.tracks(for: artist, in: store.tracks) }
     var body: some View {
         Button {
             onOpen?()

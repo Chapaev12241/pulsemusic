@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PulsePlayerBar: View {
+    @AppStorage("pulse_mini_transparency") private var transparency = 0.12
     @ObservedObject var store: PulseStore
     @ObservedObject private var playback: PulseTransport
     @State private var expanded = false
@@ -20,7 +21,7 @@ struct PulsePlayerBar: View {
         #if os(macOS)
         .background(PulseGlassBackground(radius: 0)).overlay(alignment: .top) { Rectangle().fill(PulseTheme.line).frame(height: 1) }
         #else
-        .pulseGlass(cornerRadius: 24, style: .chrome).padding(.horizontal, 12)
+        .background(PulseGlassBackground(radius: 24, style: .chrome).opacity(1 - transparency)).padding(.horizontal, 12)
         #endif
         .sheet(isPresented: $expanded) { PulseExpandedPlayer(store: store).preferredColorScheme(.dark).tint(PulseTheme.accent) }
     }
@@ -230,6 +231,9 @@ struct PulseExpandedPlayer: View {
         .coordinateSpace(name: "PulseFullPlayer")
         .onPreferenceChange(PulseSeekFrameKey.self) { seekFrame = $0 }
         .animation(reducedMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: playback.paused)
+        #if os(iOS)
+        .pulseShakeTransition(trigger: store.shakeTime)
+        #endif
         .background(PulseMotionBackground(track: store.currentTrack, paused: playback.paused, ready: $animatedReady))
         // Refresh newly processed artwork when opening the player.
         .task { await store.refresh() }

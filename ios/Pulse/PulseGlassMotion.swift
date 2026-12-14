@@ -136,24 +136,24 @@ struct PulseShakeModifier: ViewModifier {
 extension View { func pulseShakeAction(_ action: @escaping () -> Void) -> some View { modifier(PulseShakeModifier(action: action)) } }
 
 private struct PulseShakeTransition: ViewModifier {
-    let trigger: Int
+    let trigger: Date
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @State private var active = false
 
     func body(content: Content) -> some View {
         content
             .scaleEffect(active && !reducedMotion ? 0.99 : 1)
-            .blur(radius: active && !reducedMotion ? 2 : 0)
+
             .overlay {
                 PulseShakeRipple(active: active, reducedMotion: reducedMotion)
             }
             .task(id: trigger) {
-                guard trigger > 0 else { return }
+                guard abs(trigger.timeIntervalSinceNow) < 0.4 else { return }
                 // Cancellation keeps repeated shakes from leaving the interface transformed.
-                withAnimation(.easeOut(duration: 0.16)) { active = true }
-                do { try await Task.sleep(for: .milliseconds(600)) }
+                withAnimation(.easeOut(duration: 0.11)) { active = true }
+                do { try await Task.sleep(for: .milliseconds(290)) }
                 catch { active = false; return }
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { active = false }
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { active = false }
             }
     }
 }
@@ -164,28 +164,28 @@ private struct PulseShakeRipple: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                Ellipse().fill(Color.purple.opacity(0.7))
+                Ellipse().fill(RadialGradient(colors: [Color.purple, Color.purple.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
                     .frame(width: geometry.size.width * 1.5, height: geometry.size.height * 0.6)
                     .offset(x: active ? 80 : -140, y: active ? -160 : 300)
-                Ellipse().fill(PulseTheme.accent.opacity(0.7))
+                Ellipse().fill(RadialGradient(colors: [PulseTheme.accent, PulseTheme.accent.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
                     .frame(width: geometry.size.width * 1.6, height: geometry.size.height * 0.55)
                     .offset(x: active ? -100 : 150, y: active ? 220 : -240)
-                Ellipse().fill(Color.blue.opacity(0.6))
+                Ellipse().fill(RadialGradient(colors: [Color.blue, Color.blue.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
                     .frame(width: geometry.size.width, height: geometry.size.height * 0.6)
                     .offset(y: active ? 0 : 350)
             }
-            .blur(radius: 55)
+            
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .ignoresSafeArea()
-        .opacity(active ? 0.85 : 0)
+        .opacity(active ? (reducedMotion ? 0.16 : 0.68) : 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
 extension View {
-    func pulseShakeTransition(trigger: Int) -> some View {
+    func pulseShakeTransition(trigger: Date) -> some View {
         modifier(PulseShakeTransition(trigger: trigger))
     }
 }

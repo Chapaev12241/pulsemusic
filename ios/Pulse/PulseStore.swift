@@ -6,7 +6,12 @@ import Combine
 @MainActor
 final class PulseStore: ObservableObject {
     @Published var user: PulseUser?
-    @Published var tracks: [PulseTrack] = [] { didSet { trackIndex = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) } }
+    @Published var tracks: [PulseTrack] = [] { didSet { libraryRevision &+= 1; trackIndex = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) } }
+    private(set) var libraryRevision = 0
+    func orderedTracks(_ ids: [String]) -> [PulseTrack] {
+        var seen = Set<String>()
+        return ids.compactMap { seen.insert($0).inserted ? trackIndex[$0] : nil }
+    }
     private var trackIndex: [String: PulseTrack] = [:]
     @Published var ownedIDs = Set<String>()
     @Published var state = PulseLibraryState()
@@ -35,8 +40,11 @@ final class PulseStore: ObservableObject {
         downloads.downloadAll(PulseLibrary.ordered(state.liked, in: tracks))
     }
     private func preloadQueue(after id: String) {
-        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
-        downloads.preload(player.queueIDs.compactMap { byID[$0] }, after: id)
+        let ids = player.queueIDs
+        guard let index = ids.firstIndex(of: id) else { return }
+        // Keep only the next few files warm. Explicit playlist downloads remain persistent.
+        let upcoming = (0..<min(5,ids.count)).compactMap { trackIndex[ids[(index + $0) % ids.count]] }
+        downloads.preload(upcoming, after: id)
     }
     let devices = PulseDevices()
     #if os(iOS)
@@ -291,14 +299,33 @@ final class PulseStore: ObservableObject {
         if let first = queue.first { play(first, within: queue) }
     }
     /// Rebuild the whole listening queue so a shake changes the vibe, not just one song.
+    @Published private(set) var shakeTime = Date.distantPast
     func shakeVibe() {
-        guard !tracks.isEmpty else { return }
+        guard tracks.count > 1 else { return }
+        shakeTime = Date()
+        PulseHaptics.fire(.track)
+        Task {
+            try? await Task.sleep(for: .milliseconds(95))
+            PulseHaptics.fire(.transport)
+            try? await Task.sleep(for: .milliseconds(125))
+            PulseHaptics.fire(.tap)
+        }
+        // Prefer a locally playable opener, then sample a fresh mix across the catalog.
         let current = currentID
-        var queue = tracks.filter { $0.id != current }.shuffled()
-        // Start on a different track, then keep the previous one available later in the vibe.
-        if let currentTrack { queue.append(currentTrack) }
-        guard let first = queue.first else { return }
-        play(first, within: queue)
+        let available = (downloads.cachedTracks + downloads.tracks).compactMap { trackIndex[$0.id] }.filter { $0.id != current }
+        let source = downloads.isOffline ? available : tracks
+        let stamp = shakeTime
+        Task {
+            let queue = await Task.detached(priority: .userInitiated) {
+                let first = available.randomElement()
+                var seen = Set<String>()
+                return Array(((first.map { [$0] } ?? []) + source.shuffled()).lazy.filter {
+                    $0.id != current && seen.insert($0.id).inserted
+                }.prefix(100))
+            }.value
+            guard stamp == shakeTime, currentID == current, let first = queue.first, trackIndex[first.id] != nil else { return }
+            play(first, within: queue)
+        }
     }
     func setPlaylistCover(_ id: String, url: URL) async {
         let access = url.startAccessingSecurityScopedResource()

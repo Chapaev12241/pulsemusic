@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PulseSettingsView: View {
+    @AppStorage("pulse_mini_transparency") private var transparency = 0.12
     @ObservedObject var store: PulseStore
     @ObservedObject private var equalizer: PulseEqualizerSettings
     @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
@@ -24,6 +25,11 @@ struct PulseSettingsView: View {
                     Label("Оформление", systemImage: "circle.lefthalf.filled").font(PulseTheme.body(16, weight: .semibold))
                     Toggle("Стеклянные панели", isOn: $glass)
                     #if os(iOS)
+                    HStack {
+                        Text("Прозрачность мини-плеера")
+                        Slider(value: $transparency, in: 0...0.85, step: 0.01).accessibilityLabel("Прозрачность мини-плеера")
+                        Text("\(Int((transparency * 100).rounded()))%").monospacedDigit().frame(width: 44)
+                    }
                     Toggle("Блики при наклоне iPhone", isOn: $glassMotion).disabled(!glass || reducedMotion || systemReducedMotion)
                     Text("Мягкий свет на стекле следует за наклоном телефона.").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
                     #endif

@@ -11,23 +11,41 @@ enum PulseSearch {
     }
 }
 
+private actor SearchCatalog {
+    private var revision = -1
+    private var entries: [(PulseTrack,String)] = []
+    private var groups: [String:[PulseTrack]] = [:]
+    private var names: [String] = []
+    func find(_ source: [PulseTrack], revision next: Int, query: String) -> ([PulseTrack],[String],[String:[PulseTrack]]) {
+        if next != revision {
+            entries = source.map { ($0, PulseSearch.key($0.title + " " + $0.artist + " " + ($0.album ?? ""))) }
+            groups = Dictionary(grouping: source) { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) }
+            names = PulseArtistCatalog.names(in: source)
+            revision = next
+        }
+        let words = PulseSearch.key(query).split(separator: " ").map(String.init)
+        if words.isEmpty { return (source,names,groups) }
+        let hits = entries.compactMap { track, key in words.allSatisfy { key.contains($0) } ? track : nil }
+        return (hits,names.filter { PulseSearch.matches($0,query: query) },groups)
+    }
+}
+
 struct PulseSearchView: View {
     @ObservedObject var store: PulseStore
     @Environment(\.pulseReducedMotion) private var reducedMotion
     @State private var query = ""
     @FocusState private var focused: Bool
-    private var artists: [String] {
-        PulseArtistCatalog.names(in: store.tracks).filter { PulseSearch.matches($0, query: query) }
-    }
-    private var tracks: [PulseTrack] {
-        store.tracks.filter { PulseSearch.matches($0.title + " " + $0.artist + " " + ($0.album ?? ""), query: query) }
-    }
+    @State private var catalog = SearchCatalog()
+    @State private var tracks: [PulseTrack] = []
+    @State private var artists: [String] = []
+    @State private var groups: [String:[PulseTrack]] = [:]
+    @State private var filter = "Все"
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Поиск").font(PulseTheme.display(36))
-                    Text("Тот самый трек уже где-то здесь.").font(PulseTheme.body(15)).foregroundStyle(PulseTheme.muted)
+
                 }
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").foregroundStyle(PulseTheme.accent)
@@ -40,21 +58,32 @@ struct PulseSearchView: View {
                         Button { query = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(PulseTactileButton()).accessibilityLabel("Очистить поиск")
                     }
-                }.padding(18).background(PulseTheme.panel, in: RoundedRectangle(cornerRadius: 18))
+                }.padding(16).background(PulseTheme.raised, in: RoundedRectangle(cornerRadius: 18))
                     .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(focused ? PulseTheme.accent.opacity(0.55) : PulseTheme.line))
                     .animation(reducedMotion ? nil : .easeOut(duration: 0.18), value: focused)
-                if !artists.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(["Все","Треки","Артисты"], id: \.self) { label in
+                        Button { filter = label } label: {
+                            Text(label).font(PulseTheme.body(14,weight: .semibold)).padding(.horizontal,15).padding(.vertical,10)
+                                .foregroundStyle(filter == label ? Color.black : Color.white)
+                                .background(filter == label ? PulseTheme.accent : PulseTheme.panel,in: Capsule())
+                        }.buttonStyle(PulseTactileButton())
+                    }
+                }
+                if filter == "Артисты" && artists.isEmpty { Text("Исполнителей не найдено").foregroundStyle(PulseTheme.muted) }
+                if filter != "Треки" && !artists.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(query.isEmpty ? "Исполнители" : "Найденные исполнители").font(PulseTheme.body(24, weight: .bold))
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(alignment: .top, spacing: 12) {
                                 ForEach(artists, id: \.self) { name in
-                                    PulseArtistCard(store: store, artist: name, size: 140, onOpen: { focused = false })
+                                    PulseArtistCard(store: store, artist: name, size: 128, onOpen: { focused = false }, indexedTracks: groups[PulseSearch.key(name)])
                                 }
                             }.padding(.vertical, 2)
                         }
                     }
                 }
+                if filter != "Артисты" {
                 HStack {
                     Text(query.isEmpty ? "Вся музыка" : "Треки").font(PulseTheme.body(24, weight: .bold))
                     Spacer()
@@ -70,7 +99,17 @@ struct PulseSearchView: View {
                         }
                     }
                 }
-            }.padding(22).frame(maxWidth: 1120).frame(maxWidth: .infinity)
+                }
+            }.padding(18).frame(maxWidth: 1120).frame(maxWidth: .infinity)
+        }
+        .task(id: "\(store.libraryRevision):\(query)") {
+            if !query.isEmpty { try? await Task.sleep(nanoseconds: 160_000_000) }
+            guard !Task.isCancelled else { return }
+            let result = await catalog.find(store.tracks, revision: store.libraryRevision, query: query)
+            guard !Task.isCancelled else { return }
+            tracks = result.0
+            artists = result.1
+            groups = result.2
         }
         .refreshable { await store.refresh() }
         #if os(iOS)

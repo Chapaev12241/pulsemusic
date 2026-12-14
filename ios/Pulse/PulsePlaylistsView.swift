@@ -12,9 +12,9 @@ struct PulsePlaylistItem: Identifiable {
     let tracks: [PulseTrack]
     let cover: String?
     @MainActor static func all(store: PulseStore) -> [PulsePlaylistItem] {
-        (store.downloads.isOffline ? [PulsePlaylistItem(id: "offline", name: "Офлайн", symbol: "wifi.slash", tracks: store.downloads.offlineTracks, cover: nil)] : []) + [PulsePlaylistItem(id: "liked", name: "Понравилось", symbol: "heart.fill", tracks: PulseLibrary.ordered(store.state.liked, in: store.tracks), cover: store.state.playlistCovers["liked"]),
+        (store.downloads.isOffline ? [PulsePlaylistItem(id: "offline", name: "Офлайн", symbol: "wifi.slash", tracks: store.downloads.offlineTracks, cover: nil)] : []) + [PulsePlaylistItem(id: "liked", name: "Понравилось", symbol: "heart.fill", tracks: store.orderedTracks(store.state.liked), cover: store.state.playlistCovers["liked"]),
          PulsePlaylistItem(id: "library", name: "Моя музыка", symbol: "music.note.list", tracks: store.tracks.filter { store.ownedIDs.contains($0.id) }, cover: store.state.playlistCovers["library"]),
-         PulsePlaylistItem(id: "downloads", name: "Скачано", symbol: "arrow.down.circle.fill", tracks: store.downloads.tracks, cover: store.state.playlistCovers["downloads"])] + store.state.playlists.map { PulsePlaylistItem(id: $0.id, name: $0.name, symbol: "music.note.list", tracks: PulseLibrary.ordered($0.tracks, in: store.tracks), cover: $0.cover) }
+         PulsePlaylistItem(id: "downloads", name: "Скачано", symbol: "arrow.down.circle.fill", tracks: store.downloads.tracks, cover: store.state.playlistCovers["downloads"])] + store.state.playlists.map { PulsePlaylistItem(id: $0.id, name: $0.name, symbol: "music.note.list", tracks: store.orderedTracks($0.tracks), cover: $0.cover) }
     }
 }
 struct PulsePlaylistsView: View {
@@ -31,6 +31,19 @@ struct PulsePlaylistsView: View {
     @State private var editMessage: String?
     @State private var editGeneration = UUID()
     @StateObject private var reorder = PulsePlaylistReorderDraft()
+    @State private var compactList = false
+    private func playlistTile(_ item: PulsePlaylistItem) -> some View {
+        let layout = compactList ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        return layout {
+            GeometryReader { proxy in PulsePlaylistCover(cover: item.cover, size: proxy.size.width, symbol: item.symbol, fallback: item.tracks.first) }
+                .aspectRatio(1, contentMode: .fit).frame(width: compactList ? 62 : nil).clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.name).font(PulseTheme.body(16, weight: .bold)).lineLimit(1)
+                Text(PulseLibrary.trackCount(item.tracks.count)).font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if compactList { Image(systemName: "chevron.right").foregroundStyle(PulseTheme.muted) }
+        }.padding(9).background(LinearGradient(colors: [item.id == "liked" ? PulseTheme.accent.opacity(0.24) : PulseTheme.raised, PulseTheme.panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 19)).contentShape(Rectangle())
+    }
     private var items: [PulsePlaylistItem] { PulsePlaylistItem.all(store: store) }
     private var item: PulsePlaylistItem? { items.first { $0.id == selected } }
     var body: some View {
@@ -44,15 +57,15 @@ struct PulsePlaylistsView: View {
                     if let editMessage { Text(editMessage).font(PulseTheme.body(13)).foregroundStyle(PulseTheme.accent) }
                     playlistTracks(item)
                 } else {
-                    HStack { Text("Плейлисты").font(PulseTheme.display(36)); Spacer(); creationMenu }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 240), spacing: 20)], alignment: .leading, spacing: 26) {
+                    HStack { Text("Плейлисты").font(PulseTheme.display(36)); Spacer()
+                        Button { compactList.toggle() } label: {
+                            Image(systemName: compactList ? "square.grid.2x2" : "list.bullet").frame(width: 40,height: 40).background(PulseTheme.panel,in: Circle())
+                        }.buttonStyle(.plain).accessibilityLabel("Сменить вид")
+                        creationMenu }
+                    LazyVGrid(columns: compactList ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 134, maximum: 240), spacing: 14)], alignment: .leading, spacing: 14) {
                         ForEach(items) { item in
                             Button { selected = item.id } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    GeometryReader { proxy in PulsePlaylistCover(cover: item.cover, size: proxy.size.width, symbol: item.symbol, fallback: item.tracks.first) }.aspectRatio(1, contentMode: .fit)
-                                    Text(item.name).font(PulseTheme.body(15, weight: .semibold)).lineLimit(2)
-                                    Text(PulseLibrary.trackCount(item.tracks.count)).font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
-                                }.contentShape(Rectangle())
+                                playlistTile(item)
                             }.buttonStyle(PulseTactileButton()).contextMenu {
                                 if item.id != "offline" { Button("Изменить обложку", systemImage: "photo") { chooseCover(item.id) } }
                                 Button("Скачать все треки", systemImage: "arrow.down.circle") { store.downloads.downloadAll(item.tracks) }.disabled(item.tracks.isEmpty)
