@@ -3,99 +3,125 @@ import SwiftUI
 import AVKit
 import AVFoundation
 
+private extension Notification.Name {
+    static let pulseCameraToggle = Notification.Name("pulse.camera.toggle")
+}
+
 @available(iOS 18.0, *)
 struct PulseCameraLauncher: View {
-    let store: PulseStore
     @AppStorage("pulse_camera_lab") private var enabled = true
-    @State private var choices: [PulsePlaylistItem] = []
-    @State private var showing = false
     var body: some View {
         if enabled {
-            Button {
-                choices = PulsePlaylistItem.all(store: store).filter { !$0.tracks.isEmpty }
-                showing = true
-            } label: {
+            Button { NotificationCenter.default.post(name: .pulseCameraToggle, object: nil) } label: {
                 Image(systemName: "camera.fill").frame(width: 40,height: 40).background(PulseTheme.panel,in: Circle())
-            }.buttonStyle(.plain).accessibilityLabel("Camera Control")
-            .fullScreenCover(isPresented: $showing, onDismiss: { choices = [] }) {
-                CameraCarousel(items: choices) { item in
-                    if let first = item.tracks.first { store.play(first, within: item.tracks) }
-                }
-            }
+            }.buttonStyle(.plain).accessibilityLabel("Включить или выключить Camera Control")
         }
     }
 }
 
+extension View {
+    @ViewBuilder func pulseCameraControl(store: PulseStore, allowed: Bool) -> some View {
+        if #available(iOS 18.0, *) { modifier(CameraCarousel(store: store, allowed: allowed)) }
+        else { self }
+    }
+}
+
 @available(iOS 18.0, *)
-private struct CameraCarousel: View {
-    let items: [PulsePlaylistItem]
-    let play: (PulsePlaylistItem) -> Void
-    @Environment(\.dismiss) private var dismiss
+private struct CameraCarousel: ViewModifier {
+    let store: PulseStore
+    let allowed: Bool
     @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.pulseReducedMotion) private var reduced
+    @AppStorage("pulse_camera_lab") private var enabled = true
+    @State private var items: [PulsePlaylistItem] = []
     @State private var index = 0
     @State private var ready = false
-    @State private var problem: String?
-    @State private var closing = false
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if !items.isEmpty && problem == nil && !closing {
-                CameraSurface(titles: items.map(\.name), change: { i in
-                    if items.indices.contains(i), i != index { index = i; PulseHaptics.fire(.navigation) }
-                }, confirm: {
-                    guard ready, !closing, phase == .active, items.indices.contains(index) else { return }
-                    closing = true
-                    PulseHaptics.fire(.track)
-                    play(items[index])
-                    dismiss()
-                }, status: { error in problem = error; ready = error == nil })
-                .ignoresSafeArea()
-            }
-            LinearGradient(colors: [.black.opacity(0.7), .black.opacity(0.25), .black.opacity(0.92)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
-            VStack(spacing: 18) {
-                HStack {
-                    Label("Camera Control", systemImage: "camera.fill").font(.headline)
-                    Spacer()
-                    Button { closing = true; dismiss() } label: {
-                        Image(systemName: "xmark").frame(width: 44,height: 44).background(.thinMaterial,in: Circle())
-                    }.accessibilityLabel("Закрыть")
-                }.padding(.horizontal)
-                Spacer()
-                if items.isEmpty { Text("Сначала добавь музыку в плейлист") }
-                else if let problem { Text(problem).padding() }
-                else if !ready { ProgressView() }
-                else {
-                    GeometryReader { geo in
-                        let side = min(210,geo.size.width * 0.51)
-                        ZStack {
-                            ForEach(max(0,index-2)..<min(items.count,index+3), id: \.self) { i in
-                                let item = items[i]
-                                PulsePlaylistCover(cover: item.cover, size: side, symbol: item.symbol, fallback: item.tracks.first)
-                                    .frame(width: side,height: side).clipShape(RoundedRectangle(cornerRadius: 24))
-                                    .scaleEffect(i == index ? 1 : 0.78)
-                                    .opacity(i == index ? 1 : 0.55)
-                                    .offset(x: CGFloat(i-index) * side * 0.97)
-                            }
-                        }.frame(width: geo.size.width,height: geo.size.height)
-                        .animation(reduced ? nil : .spring(response: 0.26,dampingFraction: 0.86),value: index)
-                    }.frame(height: 216)
-                    Text(items[index].name).font(.title2.bold()).lineLimit(1)
-                    Text("\(index+1) / \(items.count)").monospacedDigit().foregroundStyle(PulseTheme.accent)
-                    Text("Слегка нажми и проведи по Camera Control.\nНажми до конца, чтобы слушать.").font(.subheadline)
-                }
-                Spacer()
-            }.multilineTextAlignment(.center).foregroundStyle(.white)
-        }.preferredColorScheme(.dark)
-        .onChange(of: phase) { _, value in
-            if value == .background { closing = true; dismiss() }
+    @State private var visible = false
+    @State private var timer: Task<Void,Never>?
+
+    private func stop() {
+        timer?.cancel()
+        ready = false
+        visible = false
+        items = []
+    }
+    private func reveal() {
+        guard ready, !items.isEmpty else { return }
+        timer?.cancel()
+        visible = true
+        timer = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            visible = false
         }
+    }
+    private func confirm() {
+        guard ready, phase == .active, items.indices.contains(index) else { return }
+        guard visible else { reveal(); return }
+        let queue = items[index].tracks
+        stop()
+        if let first = queue.first { PulseHaptics.fire(.track); store.play(first, within: queue) }
+    }
+    func body(content: Content) -> some View {
+        content.background {
+            if !items.isEmpty {
+                CameraSurface(titles: items.map(\.name), activate: reveal, change: { i in
+                    guard items.indices.contains(i) else { return }
+                    if i != index { index = i; PulseHaptics.fire(.navigation) }
+                    reveal()
+                }, confirm: confirm, status: { error in
+                    if let error { stop(); store.error = error }
+                    else { ready = true }
+                })
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !items.isEmpty {
+                VStack(alignment: .trailing, spacing: 8) {
+                    if visible && items.indices.contains(index) { strip.transition(.move(edge: .trailing).combined(with: .opacity)) }
+                    Button(action: stop) {
+                        Label(ready ? "Камера вкл.  ×" : "Камера…  ×", systemImage: "camera.fill")
+                            .font(.caption.bold()).foregroundStyle(.mint).padding(10).background(.black.opacity(0.86),in: Capsule())
+                    }.buttonStyle(.plain).accessibilityLabel("Выключить камеру")
+                }.padding(.trailing, 8).offset(y: 44)
+                .animation(reduced ? nil : .easeOut(duration: 0.17), value: visible)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pulseCameraToggle)) { _ in
+            guard enabled, allowed else { return }
+            if !items.isEmpty { stop(); return }
+            index = 0
+            items = PulsePlaylistItem.all(store: store).filter { !$0.tracks.isEmpty }
+            if items.isEmpty { store.error = "Сначала добавь музыку в плейлист" }
+        }
+        .onChange(of: enabled && allowed) { _, ok in if !ok { stop() } }
+        .onChange(of: phase) { _, p in if p == .background || (ready && p != .active) { stop() } }
+        .onDisappear { stop() }
+    }
+
+    private var strip: some View {
+        VStack(spacing: 7) {
+            ZStack {
+                ForEach(max(0,index-1)..<min(items.count,index+2), id: \.self) { i in
+                    let item = items[i]
+                    PulsePlaylistCover(cover: item.cover, size: 64, symbol: item.symbol, fallback: item.tracks.first)
+                        .frame(width: 64,height: 64).clipShape(RoundedRectangle(cornerRadius: 13))
+                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(i == index ? PulseTheme.accent : .clear,lineWidth: 2))
+                        .scaleEffect(i == index ? 1 : 0.64).opacity(i == index ? 1 : 0.56)
+                        .offset(y: CGFloat(i-index)*59)
+                }
+            }.frame(height: items.count == 1 ? 66 : 164)
+            .animation(reduced ? nil : .spring(response: 0.21,dampingFraction: 0.89), value: index)
+            Text(items[index].name).font(.caption.bold()).lineLimit(2).multilineTextAlignment(.center)
+            Text("\(index+1) / \(items.count)").font(.caption2.monospacedDigit()).foregroundStyle(PulseTheme.accent)
+        }.frame(width: 98).padding(10).background(.ultraThinMaterial,in: RoundedRectangle(cornerRadius: 23))
+        .allowsHitTesting(false)
     }
 }
 
 @available(iOS 18.0, *)
 private struct CameraSurface: UIViewRepresentable {
     let titles: [String]
+    let activate: () -> Void
     let change: (Int) -> Void
     let confirm: () -> Void
     let status: (String?) -> Void
@@ -106,6 +132,7 @@ private struct CameraSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> Preview {
         let view = Preview()
         let driver = context.coordinator
+        driver.activate = activate
         let action = AVCaptureEventInteraction(handler: { event in
             if event.phase == .ended && !driver.closed { confirm() }
         })
@@ -120,13 +147,14 @@ private struct CameraSurface: UIViewRepresentable {
         private let session = AVCaptureSession()
         private let queue = DispatchQueue(label: "pulse.camera.preview")
         var closed = false
+        var activate: (() -> Void)?
         @MainActor func begin(_ view: Preview, titles: [String], change: @escaping (Int)->Void, status: @escaping (String?)->Void) {
             Task { @MainActor in
                 let allowed = await AVCaptureDevice.requestAccess(for: .video)
                 guard !closed else { return }
                 guard allowed else { status("Разреши доступ к камере в настройках iPhone."); return }
                 let preview = view.layer as? AVCaptureVideoPreviewLayer
-                preview?.videoGravity = .resizeAspectFill
+                preview?.opacity = 0
                 preview?.session = session
                 queue.async { [self] in
                     func report(_ message: String?) {
@@ -156,9 +184,11 @@ private struct CameraSurface: UIViewRepresentable {
                 session.setControlsDelegate(nil, queue: nil)
             }
         }
-        func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
+        func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {
+            DispatchQueue.main.async { [weak self] in if self?.closed == false { self?.activate?() } }
+        }
         func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
-        func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {}
+        func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) { sessionControlsDidBecomeActive(session) }
         func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {}
     }
 }

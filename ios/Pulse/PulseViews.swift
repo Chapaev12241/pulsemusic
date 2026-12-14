@@ -75,6 +75,7 @@ struct PulseRootView: View {
             else { PulseAmbientBackground() }
         }.foregroundStyle(PulseTheme.text).font(PulseTheme.body(15))
         #if os(iOS)
+        .pulseCameraControl(store: store, allowed: (collection == .home || collection == .playlists) && !showAccount)
         .pulseShakeAction { store.shakeVibe() }
         .pulseShakeTransition(trigger: store.shakeTime)
         #endif
@@ -277,7 +278,7 @@ struct PulseHomeView: View {
             Button(action: account) { PulseAvatarView(profile: store.social.profile, size: 38).frame(width: 44, height: 44) }
                 .buttonStyle(PulseTactileButton(feedback: .navigation)).accessibilityLabel(store.signedIn ? "Открыть профиль" : "Войти в Pulse")
             #if os(iOS)
-            if #available(iOS 18.0, *) { PulseCameraLauncher(store: store) }
+            if #available(iOS 18.0, *) { PulseCameraLauncher() }
             #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {

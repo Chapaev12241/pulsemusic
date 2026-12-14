@@ -40,7 +40,7 @@ struct PulseSettingsView: View {
                 if #available(iOS 18.0, *) {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("Camera Control · эксперимент", isOn: $cameraLab)
-                        Text("На главной и в плейлистах появится кнопка камеры. Только в этом режиме работает предпросмотр без записи. Кнопки громкости тоже могут запустить плейлист.").font(.footnote).foregroundStyle(PulseTheme.muted)
+                        Text("На главной и в плейлистах появится кнопка камеры. Она включает камеру без показа и записи видео. Кнопки громкости тоже могут запустить плейлист.").font(.footnote).foregroundStyle(PulseTheme.muted)
                     }.padding(20).pulseGlass()
                 }
                 PulseAppIconSettings()
