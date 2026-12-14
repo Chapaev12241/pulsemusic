@@ -3,7 +3,35 @@ import {scanSpotifyBrowser} from './spotify-browser.mjs';
 import {publicRead,decodeHTML} from './tunemir.mjs';
 import {sourceURL} from './network.mjs';
 import {importMetadata,cleanEdition} from './request.mjs';
-export function playlistTransferSource(raw){const u=sourceURL(raw),host=u.hostname.replace(/^www\./,'');if(host==='open.spotify.com'&&/\/(?:playlist)\/([A-Za-z0-9]+)\/?$/.test(u.pathname))return 'spotify';if(host==='music.apple.com'&&/\/playlist\/(?:[^/]+\/)?pl\.[A-Za-z0-9.-]+\/?$/.test(u.pathname))return 'apple';if(/^music\.yandex\.(?:ru|com|kz|by|ua)$/.test(host)&&(/\/users\/[^/]+\/playlists\/\d+\/?$/.test(u.pathname)||/\/playlists\/[A-Za-z0-9-]+\/?$/.test(u.pathname)))return 'yandex';return null}
+function vkLink(u){
+ if(!/^(?:(?:www|m|music)\.)?vk\.(?:ru|com)$/.test(u.hostname))return null
+ const m=(u.searchParams.get('z')||u.pathname).match(/(?:^|\/)(?:audio_playlist|(?:music\/)?(?:playlists?|album)\/)(-?\d+)_(\d+)(?:_([\da-zA-Z-]+))?(?:\/|$)/)
+ if(!m)return null
+ const hash=m[3]||u.searchParams.get('access_hash')||''
+ return /^[\w-]{0,128}$/.test(hash)?{oid:m[1],pid:m[2],hash}:null
+}
+async function vkPlaylist(raw,signal,read){
+ const params=vkLink(sourceURL(raw))
+ const url='https://vk.ru/widget_playlist.php?'+new URLSearchParams(params)
+ const {bytes,type}=await read(url,{signal,max:8*1024*1024})
+ const html=new TextDecoder(/1251/i.test(type||'')?'windows-1251':'utf-8').decode(bytes)
+ const id=html.match(/data-playlist-id="playlist_(-?\d+_\d+)"/)?.[1]
+ if(id!==params.oid+'_'+params.pid)throw Error('VK не открыл плейлист. Пришли полную публичную ссылку «Поделиться» с ключом доступа или выбери открытый плейлист.')
+ const tracks=[];let unavailable=0
+ for(const m of html.matchAll(/\bdata-audio="([^"]+)"/g)){
+   // Read only track identity, credits and duration. Discard all stream fields.
+   try{
+     const [tid,owner,,title,artist,duration]=JSON.parse(decodeHTML(m[1]))
+     if(!/^\d+$/.test(tid)||! /^-?\d+$/.test(owner)||!title||!artist)throw Error()
+     const meta=track({id:owner+'_'+tid,title:decodeHTML(title),artists:[{name:decodeHTML(artist)}],durationMs:Number(duration)*1000,url:raw},'vk',tracks.length)
+     if(meta)tracks.push(meta);else unavailable++
+   }catch{unavailable++}
+ }
+ if(!tracks.length)throw Error('VK не показал треки в публичном плеере.')
+ const name=decodeHTML(html.match(/data-title="([^"]+)"/)?.[1]||'VK Музыка').slice(0,100)
+ return {tracks,unavailable,truncated:unavailable>0||/data-has-more="1"/.test(html),playlist:{name,source:raw,cover:''},note:'Переношу доступные треки из публичного плеера VK.'}
+}
+export function playlistTransferSource(raw){const u=sourceURL(raw),host=u.hostname.replace(/^www\./,'');if(vkLink(u))return 'vk';if(host==='open.spotify.com'&&/\/(?:playlist)\/([A-Za-z0-9]+)\/?$/.test(u.pathname))return 'spotify';if(host==='music.apple.com'&&/\/playlist\/(?:[^/]+\/)?pl\.[A-Za-z0-9.-]+\/?$/.test(u.pathname))return 'apple';if(/^music\.yandex\.(?:ru|com|kz|by|ua)$/.test(host)&&(/\/users\/[^/]+\/playlists\/\d+\/?$/.test(u.pathname)||/\/playlists\/[A-Za-z0-9-]+\/?$/.test(u.pathname)))return 'yandex';return null}
 function scripts(html){const out=[];for(const m of html.matchAll(/<script\b[^>]*(?:type=["']application\/(?:ld\+)?json["']|id=["'](?:__NEXT_DATA__|serialized-server-data)["'])[^>]*>([\s\S]*?)<\/script>/gi)){try{out.push(JSON.parse(m[1]))}catch{}}return out}
 function walk(x,visit,depth=0){if(!x||typeof x!=='object'||depth>24)return;visit(x);for(const child of Object.values(x))if(Array.isArray(child))for(const value of child)walk(value,visit,depth+1);else if(child&&typeof child==='object')walk(child,visit,depth+1)}
 function title(html){return decodeHTML(html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)/i)?.[1]||html.match(/<title[^>]*>([^<]+)/i)?.[1]||'Плейлист').replace(/\s*[—–-]\s*(?:Spotify|Apple Music|Яндекс Музыка).*$/i,'').trim()}
@@ -120,5 +148,5 @@ async function yandex(raw,signal,read){
  if(!tracks.length)throw Error('Яндекс Музыка не вернула доступные названия треков. Повтори позже.')
  return {tracks,truncated:unavailable>0,unavailable,playlist:{name:String(list.title||list.name||'Плейлист Яндекс Музыки').slice(0,100),cover:artwork(list.cover?.uri||list.cover?.itemsUri?.[0]||list.coverUri),source:raw}}
 }
-export async function scanPlaylistTransfer(raw,signal,read=publicRead){const kind=playlistTransferSource(raw);try{if(kind==='spotify')return await spotify(raw,signal,read);if(kind==='apple')return await apple(raw,signal,read);if(kind==='yandex')return await yandex(raw,signal,read)}catch(e){if(signal?.aborted)throw e;throw Error(e.message||'Не удалось прочитать публичный плейлист')}throw Error('Пришли ссылку на плейлист Spotify, Apple Music или Яндекс Музыки')}
+export async function scanPlaylistTransfer(raw,signal,read=publicRead){const kind=playlistTransferSource(raw);try{if(kind==='vk')return await vkPlaylist(raw,signal,read);if(kind==='spotify')return await spotify(raw,signal,read);if(kind==='apple')return await apple(raw,signal,read);if(kind==='yandex')return await yandex(raw,signal,read)}catch(e){if(signal?.aborted)throw e;throw Error(e.message||'Не удалось прочитать публичный плейлист')}throw Error('Пришли ссылку на плейлист Spotify, Apple Music, VK или Яндекс Музыки')}
 export async function playlistTransferCover(raw,signal,read=publicRead){if(!raw)return '';if(/^data:image\/jpeg;base64,/.test(raw)&&raw.length<410000)return raw;try{const response=await read(sourceURL(raw).href,{signal,max:300000});const bytes=response.bytes;return bytes.length>3&&bytes[0]===255&&bytes[1]===216?'data:image/jpeg;base64,'+bytes.toString('base64'):''}catch(e){if(signal?.aborted)throw e;return ''}}

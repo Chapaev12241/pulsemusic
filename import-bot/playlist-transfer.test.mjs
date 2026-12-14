@@ -29,3 +29,13 @@ test('Yandex HTML fallback reassembles chunks, resolves changed albums and prese
  assert.match(result.tracks[0].url,/album\/5\/track\/1$/)
  assert.equal(result.unavailable,0)
 })
+test('VK accepts shared links and only imports matching public widget metadata',async()=>{
+ const raw='https://vk.ru/audio_playlist123_44'
+ assert.equal(playlistTransferSource(raw),'vk')
+ assert.equal(playlistTransferSource('https://vk.com/music/playlist/-12_44_key'),'vk')
+ const html='<div data-title="Mix" data-playlist-id="playlist_123_44" data-audio="[12,-9,null,&quot;Song&quot;,&quot;Artist&quot;,140]"></div>'
+ const r=await scanPlaylistTransfer(raw,undefined,async()=>response(html))
+ assert.equal(r.tracks[0].sourceKey,'vk:-9_12')
+ assert.equal(r.tracks[0].duration,140)
+ await assert.rejects(scanPlaylistTransfer(raw,undefined,async()=>response('<html></html>')),/VK не открыл/)
+})
