@@ -61,6 +61,9 @@ struct PulsePlaylistsView: View {
                         Button { compactList.toggle() } label: {
                             Image(systemName: compactList ? "square.grid.2x2" : "list.bullet").frame(width: 40,height: 40).background(PulseTheme.panel,in: Circle())
                         }.buttonStyle(.plain).accessibilityLabel("Сменить вид")
+                        #if os(iOS)
+                        if #available(iOS 18.0, *) { PulseCameraLauncher(store: store) }
+                        #endif
                         creationMenu }
                     LazyVGrid(columns: compactList ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 134, maximum: 240), spacing: 14)], alignment: .leading, spacing: 14) {
                         ForEach(items) { item in

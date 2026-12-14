@@ -276,6 +276,9 @@ struct PulseHomeView: View {
         HStack(spacing: 12) {
             Button(action: account) { PulseAvatarView(profile: store.social.profile, size: 38).frame(width: 44, height: 44) }
                 .buttonStyle(PulseTactileButton(feedback: .navigation)).accessibilityLabel(store.signedIn ? "Открыть профиль" : "Войти в Pulse")
+            #if os(iOS)
+            if #available(iOS 18.0, *) { PulseCameraLauncher(store: store) }
+            #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     filter("Всё", selected: !musicOnly) { musicOnly = false }

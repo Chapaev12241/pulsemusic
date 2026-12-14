@@ -7,6 +7,7 @@ struct PulseSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
     @State private var advancedEQ = false
     @State private var cloudDetails = false
+    @AppStorage("pulse_camera_lab") private var cameraLab = true
     @AppStorage("pulse_shake_enabled") private var shakeEnabled = true
     @AppStorage("pulse_haptics") private var haptics = true
     @AppStorage("pulse_reduce_motion") private var reducedMotion = false
@@ -36,6 +37,12 @@ struct PulseSettingsView: View {
                     HStack { Text("Тонировка"); Slider(value: $glassTint, in: 0...1).accessibilityLabel("Тонировка стекла"); Text("\(Int(glassTint * 100))%").monospacedDigit().frame(width: 42) }.disabled(!glass)
                 }.font(PulseTheme.body(14)).padding(22).pulseGlass(cornerRadius: 22)
                 #if os(iOS)
+                if #available(iOS 18.0, *) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Camera Control · эксперимент", isOn: $cameraLab)
+                        Text("На главной и в плейлистах появится кнопка камеры. Только в этом режиме работает предпросмотр без записи. Кнопки громкости тоже могут запустить плейлист.").font(.footnote).foregroundStyle(PulseTheme.muted)
+                    }.padding(20).pulseGlass()
+                }
                 PulseAppIconSettings()
                 #endif
                 VStack(alignment: .leading, spacing: 18) {
