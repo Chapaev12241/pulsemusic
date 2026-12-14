@@ -25,7 +25,7 @@ class Playback : MediaSessionService() {
         super.onDestroy()
     }
 }
-data class Track(val id:String,val title:String,val artist:String,val cover:String,val audio:String,val album:String){
+data class Track(val id:String,val title:String,val artist:String,val cover:String,val audio:String,val album:String,val video:String){
     val key = "$title $artist $album".lowercase().replace('ё','е')
     fun item() = MediaItem.Builder().setMediaId(id).setUri(audio)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
@@ -37,7 +37,7 @@ fun JSONObject.tracks():List<Track>{
     val a=getJSONArray("tracks")
     return List(a.length()){i->
         val r=a.getJSONObject(i)
-        Track(r.getString("id"),r.getString("title"),r.getString("artist"),r.optString("artwork"),r.getString("audio"),r.optString("album",""))
+        Track(r.getString("id"),r.getString("title"),r.getString("artist"),r.optString("artwork"),r.getString("audio"),r.optString("album",""),r.optString("animatedArtwork",""))
     }
 }
 suspend fun request(path:String,token:String="",body:JSONObject?=null)=withContext(Dispatchers.IO){

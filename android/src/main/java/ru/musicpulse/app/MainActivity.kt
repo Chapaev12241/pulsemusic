@@ -8,6 +8,10 @@ import androidx.activity.compose.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import androidx.media3.exoplayer.ExoPlayer
+import android.view.TextureView
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -158,13 +162,15 @@ class MainActivity:ComponentActivity(),SensorEventListener {
                 }
             }
         }
-        val visible by produceState(tracks,query,tracks,tab,chosen,lists){
+        val visible by produceState(tracks,query,tracks,tab,chosen,if(tab==2)lists else null){
             val subset=chosen?.let{lists[it]}?:tracks
             if(tab!=1||query.isBlank()){value=subset;return@produceState}
             delay(180)
             val words=query.trim().lowercase().replace('ё','е').split(" ")
             value=withContext(Dispatchers.Default){subset.filter{song->words.all{song.key.contains(it)}}}
         }
+        var creating by remember{mutableStateOf(false)}
+        var adding by remember{mutableStateOf<Track?>(null)}
         val track=index[current]
         fun heart(t:Track){change(JSONObject().put("type","like").put("value",t.id !in liked).put("id",t.id))}
         BackHandler(expanded||chosen!=null||tab!=0){
@@ -191,6 +197,7 @@ class MainActivity:ComponentActivity(),SensorEventListener {
                     if(tab==1)item{OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(20.dp),placeholder={Text("Трек, артист или альбом")},leadingIcon={Icon(Icons.Rounded.Search,null)})}
                     if(tab==2&&chosen==null){
                         if(token.isEmpty())item{Button({login=true}){Text("Войти в Pulse")}}
+                        else item{Button({creating=true}){Text("+  Новый плейлист")}}
                         items(lists.keys.toList()){title->
                             val songs=lists[title].orEmpty()
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(panel).clickable{chosen=title}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -205,6 +212,7 @@ class MainActivity:ComponentActivity(),SensorEventListener {
                             Row(Modifier.fillMaxWidth().clickable{play(result,i)},verticalAlignment=Alignment.CenterVertically){
                                 Cover(t,54)
                                 Labels(t,t.id==current,Modifier.weight(1f))
+                                if(token.isNotEmpty())IconButton({adding=t}){Icon(Icons.Rounded.Add,"В плейлист")}
                                 IconButton({heart(t)}){Heart(t.id in liked)}
                             }
                         }
@@ -223,8 +231,32 @@ class MainActivity:ComponentActivity(),SensorEventListener {
             if(expanded&&track!=null)FullPlayer(track,p,playing,track.id in liked,{heart(track)},{expanded=false})
             val glow=remember{androidx.compose.animation.core.Animatable(0f)}
             LaunchedEffect(flash){if(flash>0){glow.snapTo(0.82f);glow.animateTo(0f,androidx.compose.animation.core.tween(540))}}
-            if(glow.value>0f)Box(Modifier.fillMaxSize().graphicsLayer{alpha=glow.value}.background(Brush.linearGradient(listOf(lilac,Color.Transparent,Color(0xFFEF689F)))))
+            Box(Modifier.fillMaxSize().graphicsLayer{alpha=glow.value}.background(Brush.linearGradient(listOf(lilac,Color.Transparent,Color(0xFFEF689F)))))
             SnackbarHost(snack,Modifier.align(Alignment.BottomCenter))
+        }
+        if(creating){
+            var name by remember{mutableStateOf("")}
+            AlertDialog(onDismissRequest={creating=false},title={Text("Новый плейлист")},text={
+                OutlinedTextField(name,{name=it.take(100)},singleLine=true,label={Text("Название")})
+            },confirmButton={Button(enabled=name.isNotBlank(),onClick={
+                change(JSONObject().put("type","playlist").put("id",java.util.UUID.randomUUID().toString()).put("name",name.trim()))
+                creating=false
+            }){Text("Создать")}})
+        }
+        adding?.let{song->
+            val options=saved.optJSONArray("playlists")?:JSONArray()
+            AlertDialog(onDismissRequest={adding=null},title={Text("Добавить в плейлист")},text={
+                Column(Modifier.verticalScroll(rememberScrollState())){
+                    if(options.length()==0)Text("Создай плейлист во вкладке «Плейлисты»")
+                    for(i in 0 until options.length()){
+                        val row=options.getJSONObject(i)
+                        TextButton({
+                            change(JSONObject().put("type","add").put("id",song.id).put("playlist",row.getString("id")))
+                            adding=null
+                        }){Text(row.getString("name"))}
+                    }
+                }
+            },confirmButton={TextButton({adding=null}){Text("Закрыть")}})
         }
         if(login)Account(token,shaking,{shaking=it;prefs.edit().putBoolean("shake",it).apply();listen()},{login=false}){new->
             p.clearMediaItems();expanded=false;chosen=null;login=false;saved=JSONObject();tracks=emptyList()
@@ -254,7 +286,10 @@ class MainActivity:ComponentActivity(),SensorEventListener {
     var shuffle by remember{mutableStateOf(p.shuffleModeEnabled)}
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF37314D),ink))).verticalScroll(rememberScrollState()).padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally){
         IconButton(close,Modifier.align(Alignment.Start)){Icon(Icons.Rounded.KeyboardArrowDown,"Свернуть")}
-        AsyncImage(t.cover,null,Modifier.widthIn(max=460.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(panel),contentScale=ContentScale.Crop)
+        Box(Modifier.widthIn(max=460.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(panel)){
+            AsyncImage(t.cover,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+            if(t.video.startsWith("$base/api/animated-artwork/"))key(t.video){MotionCover(t.video,playing)}
+        }
         Spacer(Modifier.height(32.dp))
         Labels(t,false,Modifier.fillMaxWidth())
         Position(p,t.id,playing)
@@ -319,4 +354,33 @@ class MainActivity:ComponentActivity(),SensorEventListener {
             }
         }){Text(when{token.isNotEmpty()->"Выйти";id.isNotEmpty()->"Подтвердить";register->"Регистрация";else->"Войти"})}
     },dismissButton={TextButton(close){Text("Закрыть")}})
+}
+
+// A single silent loop lives only while the expanded player is visible.
+@Composable private fun MotionCover(url:String,playing:Boolean){
+    val context=LocalContext.current
+    val owner=LocalLifecycleOwner.current
+    var active by remember{mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))}
+    DisposableEffect(owner){
+        val observer=LifecycleEventObserver{_,_->active=owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)}
+        owner.lifecycle.addObserver(observer)
+        onDispose{owner.lifecycle.removeObserver(observer)}
+    }
+    if(!active||context.getSystemService(PowerManager::class.java).isPowerSaveMode)return
+    var ready by remember{mutableStateOf(false)}
+    val video=remember{ExoPlayer.Builder(context.applicationContext).build()}
+    DisposableEffect(video){
+        video.volume=0f
+        video.repeatMode=Player.REPEAT_MODE_ONE
+        video.addListener(object:Player.Listener{
+            override fun onRenderedFirstFrame(){ready=true}
+            override fun onPlayerError(error:PlaybackException){ready=false}
+        })
+        video.setMediaItem(MediaItem.fromUri(url))
+        video.prepare()
+        onDispose{video.release()}
+    }
+    LaunchedEffect(playing){video.playWhenReady=playing}
+    AndroidView(factory={TextureView(it).also{v->video.setVideoTextureView(v)}},
+        modifier=Modifier.fillMaxSize().graphicsLayer{alpha=if(ready)1f else 0f;scaleY=4f/3f})
 }
