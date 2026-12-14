@@ -303,13 +303,9 @@ final class PulseStore: ObservableObject {
     func shakeVibe() {
         guard tracks.count > 1 else { return }
         shakeTime = Date()
-        PulseHaptics.fire(.track)
-        Task {
-            try? await Task.sleep(for: .milliseconds(95))
-            PulseHaptics.fire(.transport)
-            try? await Task.sleep(for: .milliseconds(125))
-            PulseHaptics.fire(.tap)
-        }
+        #if os(iOS)
+        PulseShakeFeedback.shared.play()
+        #endif
         // Prefer a locally playable opener, then sample a fresh mix across the catalog.
         let current = currentID
         let available = (downloads.cachedTracks + downloads.tracks).compactMap { trackIndex[$0.id] }.filter { $0.id != current }

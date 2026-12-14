@@ -137,50 +137,67 @@ extension View { func pulseShakeAction(_ action: @escaping () -> Void) -> some V
 
 private struct PulseShakeTransition: ViewModifier {
     let trigger: Date
-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
-    @State private var active = false
+    @Environment(\.pulseReducedMotion) private var reduced
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @State private var progress: CGFloat = 1
 
     func body(content: Content) -> some View {
-        content
-            .scaleEffect(active && !reducedMotion ? 0.99 : 1)
-
-            .overlay {
-                PulseShakeRipple(active: active, reducedMotion: reducedMotion)
-            }
-            .task(id: trigger) {
-                guard abs(trigger.timeIntervalSinceNow) < 0.4 else { return }
-                // Cancellation keeps repeated shakes from leaving the interface transformed.
-                withAnimation(.easeOut(duration: 0.11)) { active = true }
-                do { try await Task.sleep(for: .milliseconds(290)) }
-                catch { active = false; return }
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { active = false }
-            }
+        content.overlay {
+            PulseSurge(progress: progress, quiet: reduced || systemReduced)
+                .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .onChange(of: trigger) { _, _ in
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { progress = 0 }
+            withAnimation(.linear(duration: 0.53)) { progress = 1 }
+        }
     }
 }
 
-private struct PulseShakeRipple: View {
-    let active: Bool
-    let reducedMotion: Bool
+// One scalar drives the moving crest and its softer, trailing ribbons.
+private struct PulseSurge: View, Animatable {
+    var progress: CGFloat
+    let quiet: Bool
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Ellipse().fill(RadialGradient(colors: [Color.purple, Color.purple.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
-                    .frame(width: geometry.size.width * 1.5, height: geometry.size.height * 0.6)
-                    .offset(x: active ? 80 : -140, y: active ? -160 : 300)
-                Ellipse().fill(RadialGradient(colors: [PulseTheme.accent, PulseTheme.accent.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
-                    .frame(width: geometry.size.width * 1.6, height: geometry.size.height * 0.55)
-                    .offset(x: active ? -100 : 150, y: active ? 220 : -240)
-                Ellipse().fill(RadialGradient(colors: [Color.blue, Color.blue.opacity(0)], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.60))
-                    .frame(width: geometry.size.width, height: geometry.size.height * 0.6)
-                    .offset(y: active ? 0 : 350)
+        Canvas { context, size in
+            let t = min(1, max(0, progress))
+            guard t < 1, size.width > 0, size.height > 0 else { return }
+            let w = size.width, h = size.height
+            let fade = Double(min(1, t * 9, (1 - t) * 4))
+            if quiet {
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(PulseTheme.accent.opacity(0.13 * fade)))
+                return
             }
-            
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            let y = h * (1.14 - 1.53 * t)
+            let colors: [Color] = [.purple, .indigo, .cyan, PulseTheme.accent, .pink, .purple]
+            context.blendMode = .screen
+            for i in 0..<4 {
+                let k = CGFloat(i)
+                let base = y + h * k * 0.046
+                let phase = t * 5 + k * 0.8
+                let amplitude = h * (0.10 + k * 0.016)
+                var path = Path()
+                path.move(to: CGPoint(x: -w * 0.15, y: base + amplitude * sin(phase)))
+                path.addCurve(to: CGPoint(x: w * 1.15, y: base - amplitude * cos(phase)),
+                              control1: CGPoint(x: w * 0.28, y: base - amplitude * 2.1),
+                              control2: CGPoint(x: w * 0.71, y: base + amplitude * sin(phase + 1)))
+                let start = w * (0.20 - t * 0.65 + k * 0.07)
+                let paint = GraphicsContext.Shading.linearGradient(Gradient(colors: colors), startPoint: CGPoint(x: start, y: base), endPoint: CGPoint(x: start + w * 1.42, y: base))
+                var layer = context
+                layer.opacity = fade * [0.42, 0.52, 0.34, 0.22][i]
+                layer.addFilter(.blur(radius: [12, 24, 34, 42][i]))
+                layer.stroke(path, with: paint, lineWidth: h * (0.055 + k * 0.048))
+                if i == 0 {
+                    context.opacity = fade * 0.78
+                    context.stroke(path, with: paint, lineWidth: 3)
+                }
+            }
         }
-        .ignoresSafeArea()
-        .opacity(active ? (reducedMotion ? 0.16 : 0.68) : 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

@@ -87,3 +87,59 @@ struct PulseIconButton: PrimitiveButtonStyle {
         Button { PulseHaptics.fire(.tap); configuration.trigger() } label: { configuration.label }.buttonStyle(PulseIconVisual())
     }
 }
+
+#if os(iOS)
+import CoreHaptics
+
+@MainActor
+final class PulseShakeFeedback {
+    static let shared = PulseShakeFeedback()
+    private var engine: CHHapticEngine?
+    private var player: CHHapticPatternPlayer?
+
+    func play() {
+        guard UIApplication.shared.applicationState == .active,
+              UserDefaults.standard.object(forKey: "pulse_haptics") as? Bool != false else { return }
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            PulseHaptics.fire(.track); return
+        }
+        do {
+            let motor = try engine ?? CHHapticEngine()
+            if engine == nil {
+                motor.playsHapticsOnly = true
+                motor.isAutoShutdownEnabled = true
+                engine = motor
+            }
+            // Rise with the wave, brighten at the crest, then dissolve softly.
+            func curve(_ id: CHHapticDynamicParameter.ID, _ points: [(Double, Float)]) -> CHHapticParameterCurve {
+                CHHapticParameterCurve(parameterID: id, controlPoints: points.map {
+                    CHHapticParameterCurve.ControlPoint(relativeTime: $0.0, value: $0.1)
+                }, relativeTime: 0)
+            }
+            let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.88),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.36)
+            ], relativeTime: 0, duration: 0.51)
+            let pattern = try CHHapticPattern(events: [event], parameterCurves: [
+                curve(.hapticIntensityControl, [(0,0.12),(0.10,0.48),(0.22,1),(0.29,0.79),(0.4,0.27),(0.51,0)]),
+                curve(.hapticSharpnessControl, [(0,-0.28),(0.22,0.34),(0.34,0.02),(0.51,-0.35)])
+            ])
+            let started = Date()
+            motor.start { [weak self] error in
+                Task { @MainActor in
+                    guard let self, UIApplication.shared.applicationState == .active,
+                          Date().timeIntervalSince(started) < 0.15 else { return }
+                    do {
+                        if let error { throw error }
+                        self.player = try motor.makePlayer(with: pattern)
+                        try self.player?.start(atTime: CHHapticTimeImmediate)
+                    } catch {
+                        self.engine = nil
+                        PulseHaptics.fire(.track)
+                    }
+                }
+            }
+        } catch { PulseHaptics.fire(.track) }
+    }
+}
+#endif
