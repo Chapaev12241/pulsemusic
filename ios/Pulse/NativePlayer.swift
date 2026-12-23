@@ -69,25 +69,73 @@ final class NativePlayer {
     private var recordingCode: String?
     private var codeTask: Task<Void, Never>?
     private var codeCache = [String:String]()
+    var onMusicStatus: ((String) -> Void)?
+    private var musicObserver: NSCopying?
+    private var hapticAvailable: Bool?
+    private var hapticPlaying = false
+    private var identifying = false
+
+    @available(iOS 18.0, *)
+    private func reportMusicStatus() {
+        let message: String
+        if !MAMusicHapticsManager.shared.isActive {
+            message = "Выключено в iOS. Открой Настройки → Универсальный доступ → Музыкальные тактильные сигналы."
+        } else if player.currentItem == nil {
+            message = "Включи трек на iPhone"
+        } else if hapticPlaying && wantsPlayback {
+            message = "iOS воспроизводит тактильную дорожку"
+        } else if recordingCode == nil {
+            message = identifying ? "Ищем код записи…" : "Не удалось определить ISRC трека"
+        } else if let available = hapticAvailable {
+            message = available ? "Дорожка доступна, ожидаем воспроизведения iOS" : "Для этой записи iOS не нашла тактильную дорожку"
+        } else {
+            message = "Проверяем дорожку у Apple…"
+        }
+        onMusicStatus?(message)
+    }
+
     private func identifyRecording() {
         codeTask?.cancel()
         recordingCode = nil
-        guard #available(iOS 18.0, *), MAMusicHapticsManager.shared.isActive,
-              queue.indices.contains(index), let item = player.currentItem else { return }
+        hapticAvailable = nil
+        hapticPlaying = false
+        identifying = false
+        guard #available(iOS 18.0, *), queue.indices.contains(index), let item = player.currentItem else { return }
         let song = queue[index]
-        if let code = RecordingLookup.valid(song.isrc) ?? codeCache[song.id] {
-            recordingCode = code
-            return
-        }
+        recordingCode = RecordingLookup.valid(song.isrc) ?? codeCache[song.id]
+        identifying = recordingCode == nil
+        reportMusicStatus()
+        // Publish the identifier even when the system feature is paused.
+        // Otherwise Control Center may have no recording to activate.
         codeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 650_000_000)
-            guard !Task.isCancelled, let length = try? await item.asset.load(.duration),
-                  length.seconds.isFinite, length.seconds > 0, !Task.isCancelled,
-                  let code = await RecordingLookup.find(song, seconds: length.seconds),
-                  !Task.isCancelled, let self, self.player.currentItem === item else { return }
+            var code = self?.recordingCode
+            if code == nil {
+                let tags = try? await item.asset.loadMetadata(for: .id3Metadata)
+                if let tag = tags?.first(where: { $0.identifier == .id3MetadataInternationalStandardRecordingCode }) {
+                    code = RecordingLookup.valid(try? await tag.load(.stringValue))
+                }
+            }
+            if code == nil && !Task.isCancelled {
+                for _ in 0..<20 {
+                    if (self?.duration ?? 0) > 0 { break }
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    if Task.isCancelled { return }
+                }
+                if let seconds = self?.duration, seconds > 0 {
+                    code = await RecordingLookup.find(song, seconds: seconds)
+                }
+            }
+            guard !Task.isCancelled, let self, self.player.currentItem === item else { return }
+            self.identifying = false
+            guard let code else { self.reportMusicStatus(); return }
             self.codeCache[song.id] = code
             self.recordingCode = code
             self.emit()
+            self.reportMusicStatus()
+            let available = await MAMusicHapticsManager.shared.isHapticTrackAvailable(forMediaMatching: code)
+            guard !Task.isCancelled, self.player.currentItem === item else { return }
+            self.hapticAvailable = available
+            self.reportMusicStatus()
         }
     }
     #endif
@@ -99,7 +147,6 @@ final class NativePlayer {
     private var artworkTask: Task<Void, Never>?
     private var artworkKey: String?
     private var artworkRevision = 0
-    private var lastNowPlayingUpdate = 0.0
     private var lastNowPlayingSignature = ""
     private var artworkImage: MPMediaItemArtwork?
     #if os(iOS)
@@ -127,9 +174,19 @@ final class NativePlayer {
         let center = NotificationCenter.default
         #if os(iOS)
         if #available(iOS 18.0, *) {
+            musicObserver = MAMusicHapticsManager.shared.addStatusObserver { [weak self] code, playing in
+                DispatchQueue.main.async {
+                    guard let self, self.recordingCode == code else { return }
+                    self.hapticPlaying = playing
+                    self.reportMusicStatus()
+                }
+            }
             notifications.append(center.addObserver(forName: MAMusicHapticsManager.activeStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.identifyRecording()
-                self?.emit()
+                guard let self else { return }
+                self.lastNowPlayingSignature = ""
+                if self.recordingCode == nil && !self.identifying { self.identifyRecording() }
+                self.reportMusicStatus()
+                self.emit()
             })
         }
         notifications.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] notification in
@@ -156,6 +213,12 @@ final class NativePlayer {
         #endif
     }
     deinit {
+        #if os(iOS)
+        codeTask?.cancel()
+        if #available(iOS 18.0, *), let musicObserver {
+            MAMusicHapticsManager.shared.removeStatusObserver(musicObserver)
+        }
+        #endif
         fade?.invalidate(); meterTimer?.invalidate(); artworkTask?.cancel(); durationTask?.cancel()
         if let clock = clock { player.removeTimeObserver(clock) }
         notifications.forEach { NotificationCenter.default.removeObserver($0) }
@@ -280,7 +343,10 @@ final class NativePlayer {
         finishFade()
         let target = max(0, min(seconds, duration > 0 ? duration : seconds))
         lastTime = target
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        lastNowPlayingSignature = ""
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+            if done { DispatchQueue.main.async { self?.lastNowPlayingSignature = ""; self?.emit() } }
+        }
     }
     private var duration: Double {
         let value = player.currentItem?.duration.seconds ?? 0
@@ -499,11 +565,12 @@ final class NativePlayer {
             var signature = track.id + "|" + String(player.rate) + "|" + String(artworkRevision)
             #if os(iOS)
             signature += "|" + (recordingCode ?? "")
+            if #available(iOS 18.0, *), signature != lastNowPlayingSignature { reportMusicStatus() }
             #endif
-            let now = ProcessInfo.processInfo.systemUptime
-            if signature != lastNowPlayingSignature || now - lastNowPlayingUpdate >= 1 {
+            signature += "|" + String(Int(duration)) + "|" + String(index) + "|" + String(queue.count)
+            if signature != lastNowPlayingSignature {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-                lastNowPlayingSignature = signature; lastNowPlayingUpdate = now
+                lastNowPlayingSignature = signature
                 #if os(macOS)
                 MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
                 #endif

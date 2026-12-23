@@ -74,7 +74,13 @@ struct PulseSettingsView: View {
                     Toggle("Плавные переходы", isOn: $store.dj)
                     Toggle("Меньше анимаций", isOn: $reducedMotion)
                     #if os(iOS)
-                    Toggle("Тактильный отклик", isOn: $haptics)
+                    if #available(iOS 18.0, *) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label("Музыкальные тактильные сигналы", systemImage: "apple.haptics.and.music.note")
+                            Text(store.musicStatus).font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
+                        }
+                    }
+                    Toggle("Тактильный отклик интерфейса", isOn: $haptics)
                     Toggle("Смена подборки встряхиванием", isOn: $shakeEnabled)
                     Text("Два встряхивания, только когда Pulse открыт.").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
                     #endif

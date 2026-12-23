@@ -21,6 +21,7 @@ final class PulseStore: ObservableObject {
     @Published var uploading = false
     @Published var uploadStatus = ""
     @Published var lastSync: Date?
+    @Published var musicStatus = "Включи трек на iPhone"
     @Published var currentID = ""
     @Published var paused = true
     let playback = PulsePlayback()
@@ -130,6 +131,12 @@ final class PulseStore: ObservableObject {
             if ["resume", "next", "previous"].contains(action) { self.devices.claimLocal() }
             return false
         }
+        #if os(iOS)
+        player.onMusicStatus = { [weak self] message in
+            guard let self, self.musicStatus != message else { return }
+            self.musicStatus = message
+        }
+        #endif
         player.onState = { [weak self] value in self?.receivePlayback(value) }
         player.onBeat = { [weak self] value in self?.beat.receive(value) }
         player.onFavorite = { [weak self] id in
