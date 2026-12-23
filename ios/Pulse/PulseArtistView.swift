@@ -3,25 +3,43 @@ import ImageIO
 
 // Artist identities use the same normalization in search, player links and pages.
 enum PulseArtistCatalog {
-    static func primary(_ name: String) -> String {
-        // Split explicit feature credits, preserving punctuation inside real group names.
-        let cleaned = name.replacingOccurrences(of: #"(?i)\s*(?:\(?\bfeat\.?|\(?\bft\.?|\bfeaturing|\bпри участии)\s+.*$"#, with: "", options: .regularExpression)
-        let parts = [cleaned]
-        return (parts.first ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func tracks(for artist: String, in tracks: [PulseTrack]) -> [PulseTrack] {
-        let key = PulseSearch.key(primary(artist))
-        guard !key.isEmpty else { return [] }
-        return tracks.filter { PulseSearch.key(primary($0.artist)) == key }
-    }
-    static func names(in tracks: [PulseTrack]) -> [String] {
+    private static let feature = #"(?i)(?:^|\s|[\[(])(?:featuring|feat\.?|ft\.?|при уч(?:астии|\.)|совместно с)\s+"#
+    private static let separator = try! NSRegularExpression(pattern: feature + #"|[;,]|\s+(?:&|[xх]|/|×)\s+"#)
+    static func credits(_ artist: String, title: String = "") -> [String] {
+        var raw = artist
+        if let match = title.range(of: feature, options: .regularExpression) {
+            raw += "," + title[match.upperBound...].prefix { $0 != ")" && $0 != "]" }
+        }
+        let split = separator.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: ",")
         var seen = Set<String>()
-        return tracks.compactMap { track -> String? in
-            let name = primary(track.artist)
+        return split.split(separator: ",").compactMap {
+            var name = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.hasSuffix(")") && !name.contains("(") || name.hasSuffix("]") && !name.contains("[") { name.removeLast() }
             let key = PulseSearch.key(name)
             return !key.isEmpty && seen.insert(key).inserted ? name : nil
-        }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+    }
+    static func members(_ track: PulseTrack) -> [String] { credits(track.artist, title: track.title) }
+    static func primary(_ name: String) -> String { credits(name).first ?? name }
+    static func display(_ key: String, from track: PulseTrack) -> String {
+        members(track).first { PulseSearch.key($0) == key } ?? key
+    }
+    // Index the same track under every credit without duplicating the audio or its ID.
+    static func groups(_ tracks: [PulseTrack]) -> [String:[PulseTrack]] {
+        var result: [String:[PulseTrack]] = [:]
+        for track in tracks {
+            for name in members(track) { result[PulseSearch.key(name), default: []].append(track) }
+        }
+        return result
+    }
+    static func names(_ groups: [String:[PulseTrack]]) -> [String] {
+        groups.compactMap { key, songs in songs.first.map { display(key, from: $0) } }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+    static func names(in tracks: [PulseTrack]) -> [String] { names(groups(tracks)) }
+    static func tracks(for artist: String, in tracks: [PulseTrack]) -> [PulseTrack] {
+        let key = PulseSearch.key(primary(artist))
+        return tracks.filter { members($0).contains { PulseSearch.key($0) == key } }
     }
 }
 
@@ -125,8 +143,8 @@ struct PulseArtistPage: View {
     private var artistPlays: Int { let counts = playCounts; return tracks.reduce(0) { $0 + (counts[$1.id] ?? 0) } }
     private var popular: [PulseTrack] { let counts = playCounts; return tracks.sorted { (counts[$0.id] ?? 0) == (counts[$1.id] ?? 0) ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : (counts[$0.id] ?? 0) > (counts[$1.id] ?? 0) } }
     private var similarArtists: [String] {
-        let grouped = Dictionary(grouping: store.tracks, by: { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) })
-        let names = PulseArtistCatalog.names(in: store.tracks)
+        let grouped = PulseArtistCatalog.groups(store.tracks)
+        let names = PulseArtistCatalog.names(grouped)
         let sourceGenres = Set(tracks.flatMap { $0.genres ?? [] }.map { $0.lowercased() })
         let sourceKey = PulseSearch.key(PulseArtistCatalog.primary(artist))
         return names.filter { PulseSearch.key($0) != sourceKey }.compactMap { name -> (String, Int)? in

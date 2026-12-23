@@ -12,7 +12,7 @@ struct PulseVibeView: View {
     @State private var saving = false
     @State private var showAccount = false
     init(store: PulseStore) { self.store = store; ai = store.ai; model = store.ai.model }
-    private var artists: [String] { Array(Set(store.tracks.map(\.artist))).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+    private var artists: [String] { PulseArtistCatalog.names(in: store.tracks) }
     private var result: [PulseTrack] { PulseLibrary.ordered(ai.draft?.tracks ?? [], in: store.tracks) }
     var body: some View {
         ScrollView {

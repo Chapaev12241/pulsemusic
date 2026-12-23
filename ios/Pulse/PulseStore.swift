@@ -59,6 +59,9 @@ final class PulseStore: ObservableObject {
     private var equalizerSubscription: AnyCancellable?
     private var favoriteSubscription: AnyCancellable?
     private var downloadSubscription: AnyCancellable?
+    @Published var repeatOne = false {
+        didSet { player.command(["action": "repeatOne", "enabled": repeatOne]) }
+    }
     @Published var shuffle = UserDefaults.standard.bool(forKey: "pulse_shuffle") {
         didSet { if syncingDeviceSettings { return }; UserDefaults.standard.set(shuffle, forKey: "pulse_shuffle"); if !applyingDevice && devices.controlsRemote { devices.control("shuffle", enabled: shuffle) } else { player.command(["action": "shuffle", "enabled": shuffle]) } }
     }
@@ -288,11 +291,11 @@ final class PulseStore: ObservableObject {
     func playWave() {
         let liked = Set(state.liked)
         let seeds = UserDefaults.standard.stringArray(forKey: "pulse_seed_artists_" + (user?.id ?? "")) ?? []
-        let artists = Set(tracks.filter { liked.contains($0.id) }.map(\.artist)).union(seeds)
+        let artists = Set(Set(tracks.filter { liked.contains($0.id) }.flatMap(PulseArtistCatalog.members)).union(seeds).map(PulseSearch.key))
         let recent = Set(state.history.prefix(20).map(\.id))
         let shuffled = tracks.shuffled()
-        let familiar = shuffled.filter { artists.contains($0.artist) && !recent.contains($0.id) }
-        let discovery = shuffled.filter { !artists.contains($0.artist) && !recent.contains($0.id) }
+        let familiar = shuffled.filter { PulseArtistCatalog.members($0).contains { artists.contains(PulseSearch.key($0)) } && !recent.contains($0.id) }
+        let discovery = shuffled.filter { !PulseArtistCatalog.members($0).contains { artists.contains(PulseSearch.key($0)) } && !recent.contains($0.id) }
         var queue: [PulseTrack] = []
         for i in 0..<max(familiar.count, discovery.count) {
             if familiar.indices.contains(i) { queue.append(familiar[i]) }

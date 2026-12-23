@@ -45,11 +45,11 @@ struct PulseYearRecapStats {
         }
         var artistCounts: [String: (name: String, plays: Int, track: PulseTrack)] = [:]
         for song in songs {
-            let name = song.track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            for name in PulseArtistCatalog.members(song.track) {
             guard !name.isEmpty else { continue }
             let key = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "ru_RU"))
             if var artist = artistCounts[key] { artist.plays += song.plays; artistCounts[key] = artist }
-            else { artistCounts[key] = (name, song.plays, song.track) }
+            else { artistCounts[key] = (name, song.plays, song.track) } }
         }
         let artists: [Artist] = artistCounts.values.map { Artist(name: $0.name, plays: $0.plays, artworkTrack: $0.track) }.sorted { a, b in
             a.plays == b.plays ? a.name < b.name : a.plays > b.plays

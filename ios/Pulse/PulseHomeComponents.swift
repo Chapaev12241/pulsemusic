@@ -32,11 +32,11 @@ struct PulseHomeLibrary {
             let item = PulsePlaylistItem(id: playlist.id, name: playlist.name, symbol: "music.note.list", tracks: songs, cover: playlist.cover)
             return (songs.compactMap { rank[$0.id] }.min() ?? Int.max, index, item)
         }.sorted { a, b in a.0 == b.0 ? a.1 < b.1 : a.0 < b.0 }.map { $0.2 }
-        let grouped = Dictionary(grouping: tracks, by: { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) }).filter { !$0.key.isEmpty }
+        let grouped = PulseArtistCatalog.groups(tracks).filter { !$0.key.isEmpty }
         var orderedKeys: [String] = [], seen = Set<String>()
         for track in recent + favourites {
-            let key = PulseSearch.key(PulseArtistCatalog.primary(track.artist))
-            if !key.isEmpty && seen.insert(key).inserted { orderedKeys.append(key) }
+            for key in PulseArtistCatalog.members(track).map(PulseSearch.key) {
+            if !key.isEmpty && seen.insert(key).inserted { orderedKeys.append(key) } }
         }
         let remaining = grouped.keys.filter { !seen.contains($0) }.sorted { a, b in
             let ac = grouped[a]?.count ?? 0, bc = grouped[b]?.count ?? 0
@@ -45,7 +45,7 @@ struct PulseHomeLibrary {
         orderedKeys += remaining
         let artists = orderedKeys.compactMap { key -> PulseHomeArtist? in
             guard let songs = grouped[key], let first = songs.first else { return nil }
-            return PulseHomeArtist(id: key, name: PulseArtistCatalog.primary(first.artist), tracks: songs)
+            return PulseHomeArtist(id: key, name: PulseArtistCatalog.display(key, from: first), tracks: songs)
         }
         var shortcuts: [PulseHomeShortcut] = []
         if !favourites.isEmpty {

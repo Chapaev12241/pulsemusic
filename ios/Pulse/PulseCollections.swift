@@ -14,8 +14,8 @@ struct PulseMusicCollection: Identifiable {
             let list = tracks.filter { track in (track.genres ?? []).contains { genre in genres.contains { genre.lowercased().contains($0) } } }
             return list.isEmpty ? nil : PulseMusicCollection(id: "mood-" + id, name: name, caption: "Под настроение", tracks: Array(list.prefix(60)))
         }
-        let artists = Dictionary(grouping: tracks, by: { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) }).filter { !$0.key.isEmpty }.sorted { a, b in a.value.count == b.value.count ? a.key < b.key : a.value.count > b.value.count }
-        result += artists.prefix(12).map { PulseMusicCollection(id: "artist-" + $0.key, name: PulseArtistCatalog.primary($0.value.first?.artist ?? $0.key), caption: "Коллекция исполнителя", tracks: $0.value) }
+        let artists = PulseArtistCatalog.groups(tracks).filter { !$0.key.isEmpty }.sorted { a, b in a.value.count == b.value.count ? a.key < b.key : a.value.count > b.value.count }
+        result += artists.prefix(12).map { PulseMusicCollection(id: "artist-" + $0.key, name: PulseArtistCatalog.display($0.key, from: $0.value[0]), caption: "Коллекция исполнителя", tracks: $0.value) }
         return result
     }
 }

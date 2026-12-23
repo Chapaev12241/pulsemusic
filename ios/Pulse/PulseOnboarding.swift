@@ -13,10 +13,13 @@ struct PulseLaunchView: View {
     private var needsArtists: Bool {
         !owner.isEmpty && finishedOwner != owner && UserDefaults.standard.stringArray(forKey: preferenceKey) == nil
     }
-    private var artists: [PulseTrack] {
-        let groups = Dictionary(grouping: store.tracks, by: \.artist)
-        return groups.keys.sorted().compactMap { groups[$0]?.first }.filter {
-            query.isEmpty || $0.artist.localizedCaseInsensitiveContains(query)
+    private struct Choice { let name: String; let track: PulseTrack }
+    private var artists: [Choice] {
+        let groups = PulseArtistCatalog.groups(store.tracks)
+        return PulseArtistCatalog.names(groups).compactMap { name in
+            guard query.isEmpty || name.localizedCaseInsensitiveContains(query),
+                  let track = groups[PulseSearch.key(name)]?.first else { return nil }
+            return Choice(name: name, track: track)
         }
     }
     var body: some View {
@@ -58,20 +61,20 @@ struct PulseLaunchView: View {
                 .padding(16).background(PulseTheme.panel, in: Capsule())
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 18)], spacing: 22) {
-                    ForEach(artists, id: \.artist) { track in
+                    ForEach(artists, id: \.name) { choice in
                         Button {
-                            if selected.contains(track.artist) { selected.remove(track.artist) }
-                            else { selected.insert(track.artist) }
+                            if selected.contains(choice.name) { selected.remove(choice.name) }
+                            else { selected.insert(choice.name) }
                         } label: {
                             VStack(spacing: 9) {
-                                PulseArtworkView(track: track, size: 90, radius: 45)
-                                    .overlay { Circle().stroke(selected.contains(track.artist) ? PulseTheme.accent : .clear, lineWidth: 3) }
+                                PulseArtworkView(track: choice.track, size: 90, radius: 45)
+                                    .overlay { Circle().stroke(selected.contains(choice.name) ? PulseTheme.accent : .clear, lineWidth: 3) }
                                     .overlay(alignment: .bottomTrailing) {
-                                        if selected.contains(track.artist) { Image(systemName: "checkmark.circle.fill").foregroundStyle(PulseTheme.accent).background(.black, in: Circle()) }
+                                        if selected.contains(choice.name) { Image(systemName: "checkmark.circle.fill").foregroundStyle(PulseTheme.accent).background(.black, in: Circle()) }
                                     }
-                                Text(track.artist).font(PulseTheme.body(12, weight: .semibold)).lineLimit(2)
+                                Text(choice.name).font(PulseTheme.body(12, weight: .semibold)).lineLimit(2)
                             }.frame(maxWidth: .infinity)
-                        }.buttonStyle(PulseTactileButton()).accessibilityAddTraits(selected.contains(track.artist) ? [.isSelected] : [])
+                        }.buttonStyle(PulseTactileButton()).accessibilityAddTraits(selected.contains(choice.name) ? [.isSelected] : [])
                     }
                 }.padding(.top, 8)
                 if artists.isEmpty { Text(store.tracks.isEmpty ? "Загружаем исполнителей…" : "Исполнитель не найден").foregroundStyle(PulseTheme.muted) }

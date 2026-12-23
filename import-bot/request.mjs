@@ -33,7 +33,20 @@ export function importTranslit(s){const map={а:'a',б:'b',в:'v',г:'g',д:'d',
 export function importArtistVariants(value){const clean=importCleanArtist(value),group=importAliases(clean)||[clean],variants=[...group];const en="qwertyuiop[]asdfghjkl;'zxcvbnm,.",ru='йцукенгшщзхъфывапролджэячсмитьбю';const lower=clean.toLowerCase();if(/^[a-z\[\];',. ]+$/.test(lower))variants.push([...lower].map(c=>en.includes(c)?ru[en.indexOf(c)]:c).join(''));variants.push(importTranslit(clean));return [...new Set(variants)].filter(Boolean)}
 export function importArtistMatches(candidate,query){const q=importArtistVariants(query).flatMap(x=>[importArtistKey(x),importTranslit(x)]);return importArtistVariants(candidate).some(x=>q.includes(importArtistKey(x))||q.includes(importTranslit(x)))}
 export function importSelectArtist(candidates,query){const unique=[...new Map(candidates.map(c=>[c.url,c])).values()],exact=unique.filter(c=>importArtistMatches(c.name,query));if(exact.length===1)return exact[0];if(exact.length>1)throw Error('Несколько исполнителей с таким именем. Пришли точную ссылку: '+exact.slice(0,3).map(x=>x.url).join(' '));throw Error('Не удалось точно определить исполнителя «'+query+'». Пришли ссылку на его страницу.')}
-export function importMetadata(meta){let artist=String(meta.artist||'').normalize('NFKC').replace(/\s+/g,' ').trim(),title=String(meta.title||'').normalize('NFKC').replace(/\s+/g,' ').trim();const prefix=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(prefix&&importArtistMatches(prefix[1],artist))title=prefix[2];const guests=title.match(/\((?:feat\.?|ft\.?|при уч\.?|совместно с)\s+([^()]+)\)/i);const parts=artist.replace(/\s+(?:feat\.?|ft\.?)\s+/gi,', ').split(/\s*(?:,|;|&|\s+x\s+|\s+и\s+)\s*/i).filter(Boolean);if(guests)parts.push(...guests[1].split(/\s*(?:,|&|\s+x\s+|\s+и\s+)\s*/i));const seen=new Set(),names=[];for(const p of parts){const name=importAliases(p)?.[0]||p.trim(),key=importArtistKey(name);if(key&&!seen.has(key)){seen.add(key);names.push(name)}}artist=names.join(', ');if(!artist||!title||/^(?:unknown|без исполнителя|моя коллекция)$/i.test(artist))throw Error('Не определён исполнитель или название трека');return {title:title.slice(0,120),artist:artist.slice(0,80),album:String(meta.album||'').trim().slice(0,120)}}
+export function importMetadata(meta){let artist=String(meta.artist||'').normalize('NFKC').replace(/\s+/g,' ').trim(),title=String(meta.title||'').normalize('NFKC').replace(/\s+/g,' ').trim();const prefix=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);if(prefix&&importArtistMatches(prefix[1],artist))title=prefix[2];const guests=title.match(/(?:^|[\s(\[])(?:featuring|feat\.?|ft\.?|при уч\.?|при участии|совместно с)\s+([^\])]+)/i);const parts=artist.replace(/\s*[(\[]\s*(?:featuring|feat\.?|ft\.?)\s+([^\])]+)[\])]/gi,', $1').replace(/\s+(?:featuring|feat\.?|ft\.?|при участии|совместно с)\s+/gi,', ').split(/\s*(?:,|;|&|\s+x\s+|\s+и\s+)\s*/i).filter(Boolean);if(guests)parts.push(...guests[1].split(/\s*(?:,|&|\s+x\s+|\s+и\s+)\s*/i));const seen=new Set(),names=[];for(const p of parts){const name=importAliases(p)?.[0]||p.trim(),key=importArtistKey(name);if(key&&!seen.has(key)){seen.add(key);names.push(name)}}artist=names.join(', ');if(!artist||!title||/^(?:unknown|без исполнителя|моя коллекция)$/i.test(artist))throw Error('Не определён исполнитель или название трека');return {title:title.slice(0,120),artist:artist.slice(0,80),album:String(meta.album||'').trim().slice(0,120)}}
 
 export function cleanEdition(text){const s=String(text||'').replace(/\buncensored\b|без\s+цензуры/gi,'');return /\b(?:clean(?:\s+version)?|censored|radio\s+(?:edit|version))\b|цензурная\s+версия|без\s+мата|радиоверсия/iu.test(s)}
 export function recordingKey(title){return importArtistKey(String(title).replace(/\((?:explicit|uncensored)\)|\[(?:explicit|uncensored)\]/gi,''))}
+
+// A recording provider may only tag the lead artist. Keep the playlist credits.
+export function uploadMetadata(track,audio) {
+ const result=importMetadata(audio)
+ if (!track.artist || !track.title) return result
+ const source=importMetadata(track)
+ const credited=source.artist.split(', ')
+ const tagged=result.artist.split(', ')
+ if (credited.length > 1 && tagged.some(a=>credited.some(b=>importArtistMatches(a,b)))) {
+   result.artist=source.artist
+ }
+ return result
+}

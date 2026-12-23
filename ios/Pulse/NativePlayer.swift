@@ -50,6 +50,9 @@ final class NativePlayer {
     private var observation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
     private var clock: Any?
+    private var repeatOne = false
+    private var restartUntil: TimeInterval = 0
+    private var pauseRamp: Timer?
     private var fade: Timer?
     private var meterTimer: Timer?
     private var notifications: [NSObjectProtocol] = []
@@ -77,7 +80,7 @@ final class NativePlayer {
     init() {
         let commands = MPRemoteCommandCenter.shared()
         bind(commands.playCommand) { [weak self] in if self?.onSystemCommand?("resume", nil) != true { self?.resume() } }
-        bind(commands.pauseCommand) { [weak self] in if self?.onSystemCommand?("pause", nil) != true { self?.pause() } }
+        bind(commands.pauseCommand) { [weak self] in if self?.onSystemCommand?("pause", nil) != true { self?.pause(smooth: true) } }
         bind(commands.nextTrackCommand) { [weak self] in if self?.onSystemCommand?("next", nil) != true { self?.next(1) } }
         bind(commands.previousTrackCommand) { [weak self] in if self?.onSystemCommand?("previous", nil) != true { self?.next(-1) } }
         for command in [commands.likeCommand, commands.bookmarkCommand] {
@@ -105,7 +108,9 @@ final class NativePlayer {
         #endif
         notifications.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] notification in
             guard let self = self, let item = notification.object as? AVPlayerItem, item === self.player.currentItem else { return }
-            if self.wantsPlayback { self.next(1) }
+            guard self.wantsPlayback else { return }
+            if self.repeatOne { self.start(self.index, crossfade: false) }
+            else { self.next(1) }
         })
         #if os(iOS)
         notifications.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.emit(); if self?.wantsPlayback == true { self?.startMeter() } })
@@ -186,11 +191,12 @@ final class NativePlayer {
         case "resume":
             guard queue.indices.contains(index) else { return }
             if player.currentItem?.status == .failed { start(index, crossfade: false) } else { resume() }
-        case "pause": pause()
+        case "repeatOne": repeatOne = body["enabled"] as? Bool ?? false
+        case "pause": pause(smooth: true)
         case "next": next(1)
         case "previous": next(-1)
         case "seek": if let time = body["time"] as? Double { seek(time) }
-        case "volume": gain = min(1, max(0, (body["value"] as? NSNumber)?.floatValue ?? 0.8)); if !fading { player.volume = gain }
+        case "volume": gain = min(1, max(0, (body["value"] as? NSNumber)?.floatValue ?? 0.8)); if !fading && pauseRamp == nil { player.volume = gain }
         case "shuffle":
             shuffleEnabled = body["enabled"] as? Bool ?? false
             let current = queue.indices.contains(index) ? queue[index].id : ""
@@ -211,12 +217,28 @@ final class NativePlayer {
         #endif
     }
     private func resume() {
+        if pauseRamp != nil { finishFade() }
         guard player.currentItem != nil else { return }
         do { try activate(); wantsPlayback = true; player.play(); startMeter(); emit() }
         catch { emit(error: "Не удалось включить системный звук") }
     }
-    private func pause() {
-        wantsPlayback = false; player.pause(); finishFade(); meterTimer?.invalidate(); onBeat?(0); emit()
+    private func pause(smooth: Bool = false) {
+        // Interruptions and headphone removal still stop immediately.
+        wantsPlayback = false
+        meterTimer?.invalidate(); onBeat?(0)
+        guard smooth, player.rate > 0 else { player.pause(); finishFade(); emit(); return }
+        fade?.invalidate(); fade = nil
+        pauseRamp?.invalidate()
+        let start = ProcessInfo.processInfo.systemUptime
+        let a = player.volume, b = outgoing?.volume ?? 0
+        pauseRamp = Timer.scheduledTimer(withTimeInterval: 0.012, repeats: true) { [weak self] timer in
+            guard let self, self.pauseRamp === timer else { timer.invalidate(); return }
+            let remaining = max(0, 1 - Float((ProcessInfo.processInfo.systemUptime - start) / 0.22))
+            self.player.volume = a * remaining
+            self.outgoing?.volume = b * remaining
+            if remaining == 0 { self.finishFade(); self.emit() }
+        }
+        emit()
     }
     private func seek(_ seconds: Double) {
         guard seconds.isFinite else { return }
@@ -231,6 +253,12 @@ final class NativePlayer {
     }
     private func next(_ direction: Int) {
         guard !queue.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A second press may arrive before the first AVPlayer seek completes.
+        if direction < 0 && now >= restartUntil && player.currentTime().seconds >= 5 {
+            restartUntil = now + 0.65
+            seek(0); emit(); return
+        }
         start((index + direction + queue.count) % queue.count, crossfade: direction > 0 && dj && wantsPlayback)
     }
     private func makePlayer(_ url: URL) -> AVPlayer {
@@ -240,6 +268,7 @@ final class NativePlayer {
     private func start(_ target: Int, crossfade: Bool, at position: Double = 0, shouldPlay: Bool = true) {
         guard queue.indices.contains(target) else { return }
         do { try activate() } catch { emit(error: "Не удалось включить системный звук"); return }
+        restartUntil = 0
         finishFade(); observation = nil; itemObservation = nil
         currentMix = djTransitions[queue[target].id] ?? PulseDJMix(effect: .blend, duration: 3)
         if let clock = clock { player.removeTimeObserver(clock); self.clock = nil }
@@ -310,6 +339,7 @@ final class NativePlayer {
         }
     }
     private func finishFade() {
+        if let ramp = pauseRamp { ramp.invalidate(); pauseRamp = nil; player.pause() }
         fade?.invalidate(); fade = nil; outgoing?.pause(); outgoing = nil
         fading = false; player.volume = gain
         equalizer.resetTransition()
@@ -337,7 +367,7 @@ final class NativePlayer {
                     }
                 }
             }
-            if wantsPlayback && dj && !fading && duration > 5 && duration - time <= transitionDuration + 0.8 && duration - time > 0 && queue.count > 1 { next(1); return }
+            if wantsPlayback && !repeatOne && dj && !fading && duration > 5 && duration - time <= transitionDuration + 0.8 && duration - time > 0 && queue.count > 1 { next(1); return }
         }
         emit()
     }

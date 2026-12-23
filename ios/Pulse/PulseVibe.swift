@@ -53,9 +53,10 @@ enum PulseVibe {
         guard !tracks.isEmpty else { throw PulseAIError.message("В медиатеке пока нет музыки. Сначала добавь треки.") }
         if mode != .personal && seed.isEmpty { throw PulseAIError.message("Выбери исполнителя для подборки.") }
         let liked = Set(state.liked), recent = Dictionary(state.history.prefix(100).enumerated().map { ($0.element.id, max(0.1, 1 - Double($0.offset) / 100)) }, uniquingKeysWith: max)
-        let groups = Dictionary(grouping: tracks, by: \.artist)
-        let seedGenres = Set(tracks.filter { key($0.artist) == key(seed) }.flatMap { $0.genres ?? [] }.map(key))
-        var artists = groups.map { name, songs -> PulseVibeArtist in
+        let groups = PulseArtistCatalog.groups(tracks)
+        let seedGenres = Set(PulseArtistCatalog.tracks(for: seed, in: tracks).flatMap { $0.genres ?? [] }.map(key))
+        var artists = groups.map { artistKey, songs -> PulseVibeArtist in
+            let name = PulseArtistCatalog.display(artistKey, from: songs[0])
             let genres = Array(Set(songs.flatMap { $0.genres ?? [] })).sorted()
             let personal = songs.reduce(0.0) { $0 + (liked.contains($1.id) ? 3 : 0) + (recent[$1.id] ?? 0) }
             let affinity = Double(Set(genres.map(key)).intersection(seedGenres).count) * 2

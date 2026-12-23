@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '2.4.20'
-    CURRENT_PROJECT_VERSION: '39'
+    MARKETING_VERSION: '2.4.21'
+    CURRENT_PROJECT_VERSION: '40'
 packages:
   LlamaSwift:
     url: https://github.com/mattt/llama.swift

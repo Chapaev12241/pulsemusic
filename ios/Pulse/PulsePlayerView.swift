@@ -135,6 +135,8 @@ struct PulseExpandedPlayer: View {
     @Environment(\.pulseReducedMotion) private var reducedMotion
     @State private var swipe = PulseSwipeMotion()
     @State private var seekFrame = CGRect.null
+    @State private var artistOptions: [String] = []
+    @State private var choosingArtist = false
     @State private var selectedArtist: PulseArtistSelection?
     @State private var selectedAlbum: PulseArtistAlbum?
     @State private var animatedReady = false
@@ -170,7 +172,9 @@ struct PulseExpandedPlayer: View {
                                 if let track, !PulseSearch.key(track.artist).isEmpty {
                                     Button {
                                         guard !swipe.committing, abs(swipe.offset) < 5, track.id == store.currentTrack?.id else { return }
-                                        selectedArtist = PulseArtistSelection(name: track.artist)
+                                        artistOptions = PulseArtistCatalog.members(track)
+                                        if artistOptions.count > 1 { choosingArtist = true }
+                                        else if let name = artistOptions.first { selectedArtist = PulseArtistSelection(name: name) }
                                     } label: {
                                         HStack(spacing: 7) {
                                             Text(track.artist).font(PulseTheme.body(16)).lineLimit(2)
@@ -193,7 +197,7 @@ struct PulseExpandedPlayer: View {
                     HStack(spacing: 0) {
                         PulseShuffleButton(store: store).frame(width: 34)
                         Spacer(minLength: 4)
-                        Button { swipe.advance(-1, width: geometry.size.width, reducedMotion: reducedMotion, action: store.next) } label: {
+                        Button { store.next(-1) } label: {
                             Image(systemName: "backward.end.fill").font(.title2).frame(width: 44, height: 44)
                         }.buttonStyle(PulseTactileButton(feedback: nil)).accessibilityLabel("Предыдущий трек")
                         Spacer(minLength: 4)
@@ -207,9 +211,17 @@ struct PulseExpandedPlayer: View {
                             Image(systemName: "forward.end.fill").font(.title2).frame(width: 44, height: 44)
                         }.buttonStyle(PulseTactileButton(feedback: nil)).accessibilityLabel("Следующий трек")
                         Spacer(minLength: 4)
-                        PulseDevicesButton(store: store).frame(width: 34)
+                        Button { store.repeatOne.toggle() } label: {
+                            Image(systemName: store.repeatOne ? "repeat.1" : "repeat")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(store.repeatOne ? PulseTheme.accent : PulseTheme.muted)
+                                .frame(width: 34, height: 44)
+                        }.buttonStyle(PulseTactileButton(feedback: .transport))
+                            .accessibilityLabel("Повтор трека").accessibilityValue(store.repeatOne ? "Включён" : "Выключен")
+                            .disabled(store.devices.controlsRemote)
                     }.frame(maxWidth: 400).disabled(store.currentTrack == nil)
                     HStack(spacing: 14) {
+                        PulseDevicesButton(store: store).frame(width: 34)
                         Toggle("Плавные переходы", isOn: $store.dj).font(PulseTheme.body(13)).tint(PulseTheme.accent)
                         if let track = store.currentTrack {
                             Menu { PulseDownloadAction(track: track, downloads: store.downloads) } label: {
@@ -237,6 +249,12 @@ struct PulseExpandedPlayer: View {
         .background(PulseMotionBackground(track: store.currentTrack, paused: playback.paused, ready: $animatedReady))
         // Refresh newly processed artwork when opening the player.
         .task { await store.refresh() }
+        .confirmationDialog("Выбери исполнителя", isPresented: $choosingArtist, titleVisibility: .visible) {
+            ForEach(artistOptions, id: \.self) { name in
+                Button(name) { selectedArtist = PulseArtistSelection(name: name) }
+            }
+            Button("Отмена", role: .cancel) {}
+        }
         .pulsePage(item: $selectedArtist) { artist in
             PulseArtistPage(store: store, artist: artist.name).environmentObject(store).preferredColorScheme(.dark).tint(PulseTheme.accent)
         }

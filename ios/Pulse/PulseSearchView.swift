@@ -19,8 +19,8 @@ private actor SearchCatalog {
     func find(_ source: [PulseTrack], revision next: Int, query: String) -> ([PulseTrack],[String],[String:[PulseTrack]]) {
         if next != revision {
             entries = source.map { ($0, PulseSearch.key($0.title + " " + $0.artist + " " + ($0.album ?? ""))) }
-            groups = Dictionary(grouping: source) { PulseSearch.key(PulseArtistCatalog.primary($0.artist)) }
-            names = PulseArtistCatalog.names(in: source)
+            groups = PulseArtistCatalog.groups(source)
+            names = PulseArtistCatalog.names(groups)
             revision = next
         }
         let words = PulseSearch.key(query).split(separator: " ").map(String.init)
