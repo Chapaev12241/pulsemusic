@@ -27,6 +27,12 @@ final class PulseStore: ObservableObject {
     let social = PulseSocialStore()
     let equalizer = PulseEqualizerSettings()
     let beat = PulseBeat()
+    #if os(iOS)
+    private lazy var musicMotor = PulseMusicFeedback()
+    @Published var musicFeedback = UserDefaults.standard.bool(forKey: "pulse_music_feedback") {
+        didSet { UserDefaults.standard.set(musicFeedback, forKey: "pulse_music_feedback") }
+    }
+    #endif
     let djLibrary = PulseDJStore()
     let ai = PulseAIStore()
     let downloads = PulseDownloads()
@@ -131,7 +137,13 @@ final class PulseStore: ObservableObject {
             return false
         }
         player.onState = { [weak self] value in self?.receivePlayback(value) }
-        player.onBeat = { [weak self] value in self?.beat.receive(value) }
+        player.onBeat = { [weak self] value in
+            guard let self else { return }
+            self.beat.receive(value)
+            #if os(iOS)
+            if self.musicFeedback && !self.devices.controlsRemote { self.musicMotor.receive(value) }
+            #endif
+        }
         player.onFavorite = { [weak self] id in
             guard let self, let track = self.tracks.first(where: { $0.id == id }), self.signedIn else { return }
             self.like(track)

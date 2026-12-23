@@ -34,11 +34,6 @@ struct PulsePlayerBar: View {
             }.frame(maxWidth: 400)
             HStack(spacing: 12) {
                 PulseDevicesButton(store: store)
-                Button { store.dj.toggle() } label: {
-                    Text("DJ").font(PulseTheme.body(10, weight: .semibold)).padding(.horizontal, 9).padding(.vertical, 7)
-                        .foregroundStyle(store.dj ? PulseTheme.accent : PulseTheme.muted)
-                        .background(store.dj ? PulseTheme.accent.opacity(0.12) : PulseTheme.raised, in: RoundedRectangle(cornerRadius: 7))
-                }.buttonStyle(PulseTactileButton()).help("Плавные переходы между треками")
                 Image(systemName: "speaker.wave.2").font(PulseTheme.body(14)).foregroundStyle(PulseTheme.muted)
                 Slider(value: $store.volume, in: 0...1).frame(width: 88).controlSize(.small).accessibilityLabel("Громкость")
                 Text("\(Int(store.volume * 100))%").font(PulseTheme.body(10).monospacedDigit()).foregroundStyle(PulseTheme.muted).frame(width: 32)
@@ -150,6 +145,9 @@ struct PulseExpandedPlayer: View {
                         Spacer()
                         Text("Сейчас играет").font(PulseTheme.body(13, weight: .medium)).foregroundStyle(PulseTheme.muted)
                         Spacer()
+                        #if os(iOS)
+                        PulseMusicFeedbackButton(store: store)
+                        #endif
                         if let track = store.currentTrack {
                             PulseHeartButton(store: store, track: track)
                         }
@@ -222,7 +220,7 @@ struct PulseExpandedPlayer: View {
                     }.frame(maxWidth: 400).disabled(store.currentTrack == nil)
                     HStack(spacing: 14) {
                         PulseDevicesButton(store: store).frame(width: 34)
-                        Toggle("Плавные переходы", isOn: $store.dj).font(PulseTheme.body(13)).tint(PulseTheme.accent)
+                        Spacer()
                         if let track = store.currentTrack {
                             Menu { PulseDownloadAction(track: track, downloads: store.downloads) } label: {
                                 Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44)

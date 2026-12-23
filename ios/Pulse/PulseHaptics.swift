@@ -143,3 +143,39 @@ final class PulseShakeFeedback {
     }
 }
 #endif
+
+#if os(iOS)
+// Reuse the player's PCM envelope. Only rising bass transients trigger the motor.
+@MainActor
+final class PulseMusicFeedback {
+    private let motor = UIImpactFeedbackGenerator(style: .soft)
+    private var average = 0.0, previous = 0.0, last = -Double.infinity
+
+    func receive(_ level: Double) {
+        defer { average += (level - average) * 0.18; previous = level }
+        guard level > 0.14, level > average * 1.24, level - previous > 0.09 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - last >= 0.19, UIApplication.shared.applicationState == .active,
+              UserDefaults.standard.object(forKey: "pulse_haptics") as? Bool != false else { return }
+        last = now
+        motor.impactOccurred(intensity: CGFloat(min(0.85, 0.18 + (level - average) * 0.8)))
+    }
+}
+
+struct PulseMusicFeedbackButton: View {
+    @ObservedObject var store: PulseStore
+    @AppStorage("pulse_haptics") private var haptics = true
+    var body: some View {
+        Button { store.musicFeedback.toggle() } label: {
+            Image(systemName: UIImage(systemName: "apple.haptics.and.music.note") == nil ? "waveform" : "apple.haptics.and.music.note")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(store.musicFeedback && haptics ? Color(red: 0.96, green: 0.73, blue: 0.49) : PulseTheme.muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PulseTactileButton(feedback: .tap))
+        .disabled(!haptics || store.devices.controlsRemote)
+        .accessibilityLabel("Вибрация в такт музыке")
+        .accessibilityValue(store.musicFeedback && haptics ? "Включена" : "Выключена")
+    }
+}
+#endif
