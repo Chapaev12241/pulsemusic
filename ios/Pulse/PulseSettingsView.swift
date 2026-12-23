@@ -75,7 +75,6 @@ struct PulseSettingsView: View {
                     Toggle("Меньше анимаций", isOn: $reducedMotion)
                     #if os(iOS)
                     Toggle("Тактильный отклик", isOn: $haptics)
-                    Toggle("Вибрация в такт музыке", isOn: $store.musicFeedback).disabled(!haptics)
                     Toggle("Смена подборки встряхиванием", isOn: $shakeEnabled)
                     Text("Два встряхивания, только когда Pulse открыт.").font(PulseTheme.body(12)).foregroundStyle(PulseTheme.muted)
                     #endif

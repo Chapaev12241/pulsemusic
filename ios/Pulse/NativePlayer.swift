@@ -2,6 +2,7 @@ import AVFoundation
 import MediaPlayer
 #if os(iOS)
 import UIKit
+import MediaAccessibility
 #else
 import AppKit
 #endif
@@ -11,6 +12,7 @@ import ImageIO
 final class NativePlayer {
     struct Track {
         let id: String, title: String, artist: String, album: String
+        let isrc: String?
         let artwork: URL?
         let animatedArtwork: String?
         let url: URL
@@ -18,6 +20,7 @@ final class NativePlayer {
             guard let id = value["id"] as? String, let audio = value["audio"] as? String,
                   let url = URL(string: audio), url.scheme == "https",
                   url.host == "pulse-vibe-music.desyatnichenkoiosyf2.chatgpt.site" else { return nil }
+            isrc = value["isrc"] as? String
             self.id = id; self.url = url
             title = value["title"] as? String ?? ""; artist = value["artist"] as? String ?? ""
             album = value["album"] as? String ?? ""
@@ -62,6 +65,32 @@ final class NativePlayer {
     private var bearer = ""
     private var listened: Double = 0, lastTime: Double = 0
     private var recorded = false
+    #if os(iOS)
+    private var recordingCode: String?
+    private var codeTask: Task<Void, Never>?
+    private var codeCache = [String:String]()
+    private func identifyRecording() {
+        codeTask?.cancel()
+        recordingCode = nil
+        guard #available(iOS 18.0, *), MAMusicHapticsManager.shared.isActive,
+              queue.indices.contains(index), let item = player.currentItem else { return }
+        let song = queue[index]
+        if let code = RecordingLookup.valid(song.isrc) ?? codeCache[song.id] {
+            recordingCode = code
+            return
+        }
+        codeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled, let length = try? await item.asset.load(.duration),
+                  length.seconds.isFinite, length.seconds > 0, !Task.isCancelled,
+                  let code = await RecordingLookup.find(song, seconds: length.seconds),
+                  !Task.isCancelled, let self, self.player.currentItem === item else { return }
+            self.codeCache[song.id] = code
+            self.recordingCode = code
+            self.emit()
+        }
+    }
+    #endif
     private var generation = 0
     private var historyTask: URLSessionDataTask?
     #if os(iOS)
@@ -97,6 +126,12 @@ final class NativePlayer {
         remoteTargets.append((commands.changePlaybackPositionCommand, seek))
         let center = NotificationCenter.default
         #if os(iOS)
+        if #available(iOS 18.0, *) {
+            notifications.append(center.addObserver(forName: MAMusicHapticsManager.activeStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.identifyRecording()
+                self?.emit()
+            })
+        }
         notifications.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] notification in
             guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   type == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -285,6 +320,9 @@ final class NativePlayer {
         player.automaticallyWaitsToMinimizeStalling = true
         player.currentItem?.preferredForwardBufferDuration = 15
         index = target; listened = 0; lastTime = 0; recorded = false
+        #if os(iOS)
+        identifyRecording()
+        #endif
         durationTask?.cancel(); assetDuration = 0
         if let item = player.currentItem {
             durationTask = Task { @MainActor [weak self] in
@@ -444,6 +482,9 @@ final class NativePlayer {
             var info: [String: Any] = [MPMediaItemPropertyTitle: track.title, MPMediaItemPropertyArtist: track.artist, MPMediaItemPropertyAlbumTitle: track.album, MPMediaItemPropertyPlaybackDuration: duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: seconds.isFinite ? seconds : 0, MPNowPlayingInfoPropertyPlaybackRate: player.rate]
             if let artworkImage = artworkImage { info[MPMediaItemPropertyArtwork] = artworkImage }
             #if os(iOS)
+            if #available(iOS 18.0, *), let recordingCode {
+                info[MPNowPlayingInfoPropertyInternationalStandardRecordingCode] = recordingCode
+            }
             if #available(iOS 26.0, *), let animated = animatedSystemArtwork as? MPMediaItemAnimatedArtwork,
                MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
                 info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
@@ -455,7 +496,10 @@ final class NativePlayer {
             info[MPNowPlayingInfoPropertyExternalContentIdentifier] = track.id
             info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
-            let signature = track.id + "|" + String(player.rate) + "|" + String(artworkRevision)
+            var signature = track.id + "|" + String(player.rate) + "|" + String(artworkRevision)
+            #if os(iOS)
+            signature += "|" + (recordingCode ?? "")
+            #endif
             let now = ProcessInfo.processInfo.systemUptime
             if signature != lastNowPlayingSignature || now - lastNowPlayingUpdate >= 1 {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -468,3 +512,39 @@ final class NativePlayer {
         onState?(result)
     }
 }
+
+#if os(iOS)
+// Music Haptics uses recording identifiers, never the artist or album ID.
+private enum RecordingLookup {
+    struct ResultList: Decodable {
+        struct Song: Decodable {
+            struct Artist: Decodable { let name: String }
+            let artist: Artist
+            let title: String
+            let duration: Double
+            let isrc: String?
+        }
+        let data: [Song]
+    }
+    static func valid(_ raw: String?) -> String? {
+        guard let code = raw?.uppercased().replacingOccurrences(of: "-", with: ""),
+              code.range(of: "^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$", options: .regularExpression) != nil else { return nil }
+        return code
+    }
+    static func find(_ song: NativePlayer.Track, seconds: Double) async -> String? {
+        let artist = PulseArtistCatalog.primary(song.artist)
+        var query = URLComponents(string: "https://api.deezer.com/search/track")!
+        query.queryItems = [URLQueryItem(name: "q", value: artist + " " + song.title), URLQueryItem(name: "limit", value: "12")]
+        guard let url = query.url,
+              let (bytes, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              (response as? HTTPURLResponse)?.statusCode == 200, bytes.count < 1048576,
+              let result = try? JSONDecoder().decode(ResultList.self, from: bytes) else { return nil }
+        let codes = Set(result.data.compactMap { row -> String? in
+            guard abs(row.duration - seconds) <= 3, PulseSearch.key(row.title) == PulseSearch.key(song.title),
+                  PulseSearch.key(row.artist.name) == PulseSearch.key(artist) else { return nil }
+            return valid(row.isrc)
+        })
+        return codes.count == 1 ? codes.first : nil
+    }
+}
+#endif

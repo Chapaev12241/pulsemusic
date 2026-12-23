@@ -145,9 +145,6 @@ struct PulseExpandedPlayer: View {
                         Spacer()
                         Text("Сейчас играет").font(PulseTheme.body(13, weight: .medium)).foregroundStyle(PulseTheme.muted)
                         Spacer()
-                        #if os(iOS)
-                        PulseMusicFeedbackButton(store: store)
-                        #endif
                         if let track = store.currentTrack {
                             PulseHeartButton(store: store, track: track)
                         }

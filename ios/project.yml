@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '2.4.22'
-    CURRENT_PROJECT_VERSION: '41'
+    MARKETING_VERSION: '2.4.23'
+    CURRENT_PROJECT_VERSION: '42'
 packages:
   LlamaSwift:
     url: https://github.com/mattt/llama.swift
@@ -37,6 +37,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
+        MusicHapticsSupported: true
         NSCameraUsageDescription: Для управления плейлистами кнопкой Camera Control Pulse включает камеру без показа изображения. Pulse не записывает и не отправляет изображение.
         CADisableMinimumFrameDurationOnPhone: true
         UIBackgroundModes: [audio]
