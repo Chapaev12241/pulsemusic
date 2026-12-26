@@ -161,7 +161,7 @@ struct PulseExpandedPlayer: View {
                                     let songs = PulseArtistCatalog.tracks(for: track.artist, in: store.tracks).filter { PulseSearch.key($0.album ?? "") == PulseSearch.key(name) }
                                     selectedAlbum = PulseArtistAlbum(id: PulseSearch.key(name), name: name, tracks: songs.isEmpty ? [track] : songs)
                                 } label: {
-                                    Text(track?.title ?? "Выбери трек").font(PulseTheme.display(28)).lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                                    PulseScrollingLabel(value: track?.title ?? "Выбери трек", type: PulseTheme.display(28)).id(track?.id)
                                 }.buttonStyle(.plain).disabled(track?.album?.isEmpty != false)
                                 .accessibilityLabel("Открыть альбом")
                                 if let track, !PulseSearch.key(track.artist).isEmpty {
@@ -172,7 +172,7 @@ struct PulseExpandedPlayer: View {
                                         else if let name = artistOptions.first { selectedArtist = PulseArtistSelection(name: name) }
                                     } label: {
                                         HStack(spacing: 7) {
-                                            Text(track.artist).font(PulseTheme.body(16)).lineLimit(2)
+                                            PulseScrollingLabel(value: track.artist, type: PulseTheme.body(16)).id(track.id)
                                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
                                         }.foregroundStyle(PulseTheme.muted).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                                     }.buttonStyle(PulseTactileButton(feedback: .navigation))
@@ -296,5 +296,46 @@ struct PulseShuffleButton: View {
                 .animation(reducedMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68), value: store.shuffle)
                 .overlay(alignment: .bottom) { if store.shuffle { Circle().fill(PulseTheme.accent).frame(width: 4, height: 4).padding(.bottom, 1) } }
         }.buttonStyle(PulseTactileButton(feedback: .shuffle)).accessibilityLabel("Перемешивание").accessibilityValue(store.shuffle ? "Включено" : "Выключено")
+    }
+}
+
+private struct PulseScrollingLabel: View {
+    let value: String
+    let type: Font
+    @Environment(\.pulseReducedMotion) private var reduced
+    @State private var width: CGFloat = 0
+    @State private var viewport: CGFloat = 0
+    @State private var sliding = false
+    var body: some View {
+        let travel = max(0, width - viewport)
+        let label = Text(value).font(type).lineLimit(1).fixedSize()
+        Text("M").font(type).hidden().frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                if reduced {
+                    ScrollView(.horizontal, showsIndicators: false) { label }
+                } else {
+                    label.background(GeometryReader { proxy in
+                        Color.clear.onAppear { width = proxy.size.width }
+                            .onChange(of: proxy.size.width) { _, size in width = size }
+                    }).offset(x: sliding ? -travel : 0)
+                }
+            }
+            .background(GeometryReader { proxy in
+                Color.clear.onAppear { viewport = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, size in viewport = size }
+            })
+            .clipped()
+            .task(id: "\(value)-\(travel)-\(reduced)") {
+                sliding = false
+                guard !reduced, travel > 1, viewport > 0 else { return }
+                let duration = max(1.5, Double(travel) / 32)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1.4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.linear(duration: duration)) { sliding.toggle() }
+                    try? await Task.sleep(for: .seconds(duration))
+                }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(value)
     }
 }

@@ -8,6 +8,7 @@ struct PulseTrack: Codable, Identifiable, Hashable, Sendable {
     let genres: [String]?
     let artwork: String?
     let audio: String
+    var publishedAt: String? = nil
     var isrc: String? = nil
     var animatedArtwork: String? = nil
     var artworkURL: URL? { artwork.flatMap(URL.init(string:)) }
@@ -88,6 +89,7 @@ enum PulseLibrary {
             if let position = positions[track.id] {
                 // Owned audio metadata may lag the public video backfill.
                 var merged = track
+                merged.publishedAt = values[position].publishedAt ?? track.publishedAt
                 merged.animatedArtwork = track.animatedArtwork ?? values[position].animatedArtwork
                 values[position] = merged
             }

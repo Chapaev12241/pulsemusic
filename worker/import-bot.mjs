@@ -77,7 +77,42 @@ async function importInstallArtworkDemo(env,owner){
   await env.DB.prepare("UPDATE pulse_artwork_backfill SET status='queued',attempts=0,next_at=0,generator_version=3,note='Ожидает настоящий клип' WHERE owner_id=? AND status='done' AND note IN ('cover-animation','placeholder-animation') AND track_id NOT IN ("+placeholders+")").bind(owner,...demos).run();
  }
 }
+
+// Match fresh Pulse uploads against earlier credits. Do not copy audio or private tracks.
+function pulseArtistNews(rows,seedIDs){
+ const names=t=>String(t.artist||'').split(/\s*[,;]\s*|\s+(?:feat\.?|ft\.?|featuring|&|x|×)\s+/iu).map(importArtistKey).filter(Boolean)
+ const followed=new Set(),seen=new Set(),result=[]
+ for(const t of rows)if(seedIDs.has(t.id))for(const name of names(t))followed.add(name)
+ for(const t of rows){
+  const artists=names(t)
+  if(!artists.some(a=>followed.has(a)))continue
+  const key=artists.sort().join('|')+':'+importArtistKey(t.title)
+  if(seen.has(key))continue
+  seen.add(key);result.push(t.id)
+  if(result.length===50)break
+ }
+ return result
+}
+async function refreshArtistNews(env,owner,now){
+ const marker='artist-news/v1/'+owner
+ const last=await env.BUCKET.head(marker)
+ if(last && now-new Date(last.uploaded).getTime()<3600000)return
+ const state=await loadState(env,owner)
+ if(!state.revision)return
+ const rows=(await env.DB.prepare('SELECT id,title,artist,owner_id FROM pulse_catalog WHERE is_public=1 AND deleted_at IS NULL ORDER BY published_at DESC,id').all()).results
+ const seeds=new Set([...state.liked,...rows.filter(t=>t.owner_id===owner).map(t=>t.id)])
+ const tracks=pulseArtistNews(rows,seeds)
+ const id='pulse-artist-news',existing=state.playlists.find(p=>p.id===id)
+ if(tracks.length && JSON.stringify(existing?.tracks)!==JSON.stringify(tracks)){
+  if(existing)existing.tracks=tracks
+  else state.playlists.push({id,name:'Новинки твоих артистов',tracks})
+  const saved=await env.DB.prepare('UPDATE pulse_state SET playlists_json=?,updated_at=? WHERE user_id=? AND updated_at=?').bind(JSON.stringify(state.playlists),random(),owner,state.revision).run()
+  if(!saved.meta.changes)return
+ }
+ await env.BUCKET.put(marker,String(now))
+}
 async function importClaim(r,env){if(!await importVerifyOIDC((r.headers.get('authorization')||'').replace(/^Bearer /,'')))return json(r,{error:'Нет доступа'},403);const now=Date.now();const run=r.headers.get('x-import-run')||'';await env.DB.prepare("INSERT INTO pulse_import_runtime(id,last_seen,run_url) VALUES('main',?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,run_url=excluded.run_url").bind(now,/^https:\/\/github\.com\/Chapaev12241\/pulsemusic\/actions\/runs\/\d+$/.test(run)?run:'').run();const cfg=await importConfig(env);if(!cfg?.telegram_id||!await importOwner(env,cfg.owner_id))return json(r,{job:null});await importInstallArtworkDemo(env,cfg.owner_id);
+ await refreshArtistNews(env,cfg.owner_id,now).catch(()=>console.warn("Pulse artist news sync failed"));
  await env.DB.prepare("UPDATE pulse_import_jobs SET status='error',note='Загрузчик несколько раз прервался. Используй /retry',updated_at=? WHERE (status='queued' OR (status='running' AND lease_until<?)) AND attempts>=5").bind(now,now).run();
  const row=await env.DB.prepare("SELECT * FROM pulse_import_jobs WHERE owner_id=? AND attempts<5 AND (status='queued' OR (status='running' AND lease_until<?)) ORDER BY created_at LIMIT 1").bind(cfg.owner_id,now).first();if(!row)return json(r,{job:null,artworkJob:r.headers.get('x-artwork-generator')==='4'?await artworkBackfillClaim(env,cfg.owner_id,now):null});const lease=random(),claimed=await env.DB.prepare("UPDATE pulse_import_jobs SET status='running',lease=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE id=? AND (status='queued' OR (status='running' AND lease_until<?))").bind(await importHash(lease),now+IMPORT_LEASE_MS,now,row.id,now).run();if(!claimed.meta.changes)return json(r,{job:null});const done=await env.DB.prepare('SELECT source_id,track_id FROM pulse_import_tracks WHERE job_id=?').bind(row.id).all();return json(r,{job:{id:row.id,source:row.source,artist:row.artist,lease,done:done.results.map(x=>x.source_id),doneTracks:done.results.map(x=>({sourceId:x.source_id,trackId:x.track_id}))}})
 }

@@ -224,6 +224,7 @@ struct PulseHomeView: View {
     @State private var selectedArtist: PulseArtistSelection?
     @State private var showingYearRecap = false
     @State private var musicOnly = false
+    @State private var additions: [PulseTrack] = []
     private var library: PulseHomeLibrary {
         PulseHomeLibrary.make(tracks: store.tracks, playlists: store.state.playlists, liked: store.state.liked, history: store.state.history, likedCover: store.state.playlistCovers["liked"])
     }
@@ -234,6 +235,22 @@ struct PulseHomeView: View {
             quickGrid(musicOnly ? content.musicQuick : content.quick)
             PulseYearRecapEntry { showingYearRecap = true }
             listeningActions
+                .task(id: store.libraryRevision) {
+                    let tracks = store.tracks
+                    let sorted = await Task.detached(priority: .utility) {
+                        tracks.filter { $0.publishedAt != nil }.sorted {
+                            ($0.publishedAt ?? "") > ($1.publishedAt ?? "")
+                        }.prefix(50)
+                    }.value
+                    if !Task.isCancelled { additions = Array(sorted) }
+                }
+            if !additions.isEmpty {
+                shelf("Новинки в Pulse") {
+                    ForEach(additions.prefix(15)) { track in
+                        PulseHomeTrackCard(track: track) { store.play(track, within: additions) }
+                    }
+                }
+            }
             if !content.recent.isEmpty {
                 shelf("Снова включить") {
                     ForEach(content.recent.prefix(10)) { track in
