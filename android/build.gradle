@@ -5,13 +5,13 @@ plugins {
 }
 android {
     namespace 'ru.musicpulse.app'
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
         applicationId 'ru.musicpulse.app'
         minSdk 26
-        targetSdk 35
-        versionCode 34
-        versionName '2.4.15'
+        targetSdk 36
+        versionCode 45
+        versionName '2.4.25'
     }
     buildFeatures { compose true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

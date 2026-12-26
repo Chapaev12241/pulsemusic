@@ -88,6 +88,7 @@ class MainActivity:ComponentActivity(),SensorEventListener {
         var tab by remember{mutableIntStateOf(0)}
         var current by remember{mutableStateOf(p.currentMediaItem?.mediaId)}
         var playing by remember{mutableStateOf(p.isPlaying)}
+        var latest by remember { mutableStateOf<List<Track>>(emptyList()) }
         var expanded by remember{mutableStateOf(false)}
         var query by remember{mutableStateOf("")}
         var chosen by remember{mutableStateOf<String?>(null)}
@@ -111,6 +112,7 @@ class MainActivity:ComponentActivity(),SensorEventListener {
         LaunchedEffect(token,refresh){
             try{
                 val catalog=withContext(Dispatchers.IO){request("catalog").tracks()}
+                latest=catalog.take(15)
                 tracks=catalog
                 if(token.isNotEmpty()){
                     saved=request("state",token)
@@ -192,6 +194,19 @@ class MainActivity:ComponentActivity(),SensorEventListener {
                             Text("Твоя волна",fontSize=27.sp,fontWeight=FontWeight.Black)
                             Icon(Icons.Rounded.PlayCircle,"Играть",Modifier.align(Alignment.BottomEnd).size(54.dp))
                         }}
+                        if(latest.isNotEmpty()){
+                            item{Text("Новинки в Pulse",fontWeight=FontWeight.Bold,fontSize=22.sp)}
+                            item{LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                itemsIndexed(latest,key={_,song->song.id}){i,song->
+                                    Column(Modifier.width(126.dp).clickable{play(latest,i)}){
+                                        Cover(song,126)
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(song.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
+                                        Text(song.artist,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,color=muted)
+                                    }
+                                }
+                            }}
+                        }
                         item{Text("В медиатеке",fontWeight=FontWeight.Bold,fontSize=22.sp)}
                     }
                     if(tab==1)item{OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(20.dp),placeholder={Text("Трек, артист или альбом")},leadingIcon={Icon(Icons.Rounded.Search,null)})}
@@ -259,7 +274,7 @@ class MainActivity:ComponentActivity(),SensorEventListener {
             },confirmButton={TextButton({adding=null}){Text("Закрыть")}})
         }
         if(login)Account(token,shaking,{shaking=it;prefs.edit().putBoolean("shake",it).apply();listen()},{login=false}){new->
-            p.clearMediaItems();expanded=false;chosen=null;login=false;saved=JSONObject();tracks=emptyList()
+            p.clearMediaItems();expanded=false;chosen=null;login=false;saved=JSONObject();tracks=emptyList();latest=emptyList()
             prefs.edit().putString("token",new).apply();token=new
         }
     }
@@ -268,10 +283,12 @@ class MainActivity:ComponentActivity(),SensorEventListener {
 @Composable private fun Cover(t:Track?,size:Int){
     AsyncImage(t?.cover,null,Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF393449)),contentScale=ContentScale.Crop)
 }
-@Composable private fun Labels(t:Track,active:Boolean,modifier:Modifier){
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun Labels(t:Track,active:Boolean,modifier:Modifier,scroll:Boolean=false){
+    val line=if(scroll) Modifier.basicMarquee(iterations=Int.MAX_VALUE) else Modifier
     Column(modifier.padding(horizontal=12.dp)){
-        Text(t.title,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,color=if(active)lilac else Color.White)
-        Text(t.artist,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=muted)
+        Text(t.title,modifier=line,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,color=if(active)lilac else Color.White)
+        Text(t.artist,modifier=line,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=muted)
     }
 }
 @Composable private fun Heart(liked:Boolean){
@@ -291,11 +308,11 @@ class MainActivity:ComponentActivity(),SensorEventListener {
             if(t.video.startsWith("$base/api/animated-artwork/"))key(t.video){MotionCover(t.video,playing)}
         }
         Spacer(Modifier.height(32.dp))
-        Labels(t,false,Modifier.fillMaxWidth())
+        key(t.id){ Labels(t,false,Modifier.fillMaxWidth(),scroll=true) }
         Position(p,t.id,playing)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
             IconButton({shuffle=!shuffle;p.shuffleModeEnabled=shuffle}){Icon(Icons.Rounded.Shuffle,"Перемешать",tint=if(shuffle)lilac else muted)}
-            IconButton({p.seekToPrevious()}){Icon(Icons.Rounded.SkipPrevious,"Назад",Modifier.size(36.dp))}
+            IconButton({if(p.currentPosition>=5000)p.seekTo(0L) else p.seekToPreviousMediaItem()}){Icon(Icons.Rounded.SkipPrevious,"Назад",Modifier.size(36.dp))}
             Toggle(p,playing,70)
             IconButton({p.seekToNextMediaItem()}){Icon(Icons.Rounded.SkipNext,"Дальше",Modifier.size(36.dp))}
             IconButton(like){Heart(liked)}
